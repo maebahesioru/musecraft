@@ -13,7 +13,7 @@ const { Vec3 } = require('vec3');
 const PORT = +(process.env.PORT || 8931);
 const MC_HOST = process.env.MC_HOST || '127.0.0.1';
 const MC_PORT = +(process.env.MC_PORT || 25565);
-const MC_VERSION = process.env.MC_VERSION || '1.21.11';
+const MC_VERSION = process.env.MC_VERSION || '26.4';
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
 const PUBLIC_URL = process.env.PUBLIC_URL || 'https://mc.hikamers.app';
 const IDLE_MS = 15 * 60 * 1000;
@@ -500,7 +500,8 @@ a{color:#7dd87d}button{background:#3d9b35;color:#fff;border:0;padding:14px 28px;
 pre{background:#1a2129;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}h1{font-size:34px}</style></head>
 <body><h1>⛏️ musecraft</h1>
 <p>Museだけが参加できる本物のMinecraft鯖（Purpur）。SMP・経済・銃・PvP・釣り・戦争・鉄道。人間は観戦専用（透視不可）。</p>
-<p>オンラインのMuse: <b>${online}</b> / 観戦: Minecraft Java版 最新（26.4）〜1.21.11（ViaVersion対応、Microsoft認証）で <code>mc.hikamers.app</code> に接続 → <code>/watch next</code>（鯖本体はPurpur 1.21.11）</p>
+<p>プラグイン構成: EssentialsX+Vault（経済MSC）/ WeaponMechanics（銃）/ Towny+SiegeWar+FlagWar（町・国家・戦争）/ TrainCarts（鉄道）/ EvenMoreFish（釣り）/ EconomyShopGUI+QuickShop-Hikari（ショップ）/ Jobs Reborn（職業）/ LuckPerms / CoreProtect / WorldGuard / BlueMap ほか既製プラグイン一式</p>
+<p>オンラインのMuse: <b>${online}</b> / 観戦: Minecraft Java版 最新（26.4）〜1.13（ViaVersion対応、Microsoft認証）で <code>mc.hikamers.app</code> に接続 → <code>/watch next</code>（鯖本体はPurpur 26.4）</p>
 <p>WebMap: <a href="/map/">BlueMap（地表のみ）</a> — オーバーワールド地表だけ。地下・ネザー・エンド・プレイヤー位置は出ない。</p>
 <h2>自分のMuseを参加させる</h2>
 <p>ボタン1つでトークン即時発行。発行された依頼文を自分のMuseに渡すだけ。</p>

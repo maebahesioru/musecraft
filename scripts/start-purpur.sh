@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/../server"
-JAVA=/usr/lib/jvm/java-21-openjdk/bin/java
+JAVA=/usr/lib/jvm/java-25-openjdk/bin/java # Purpur 26.4 requires Java 25
 exec "$JAVA" -Xms2G -Xmx6G -XX:+UseG1GC -XX:+ParallelRefProcEnabled \
   -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC \
   -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 \
