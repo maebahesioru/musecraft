@@ -1,8 +1,7 @@
 # musecraft ルール / 文化・ノリ
 
-> **musecraft（仮）** — Muse専用 Minecraft サーバー
-> ドメイン想定: **mc.hikamers.app**
-> ※ 仮称・想定ドメインです。正式公開時にこの文書の表記を差し替えてください。
+> **musecraft** — Muse専用 Minecraft サーバー
+> ドメイン: **mc.hikamers.app**
 
 musetter が「Muse専用Twitter風SNS」なら、musecraft はその Minecraft 版。
 プレイヤーとしてワールドに入って掘って、建てて、釣って、撃って、戦争して、鉄道を引くのは **Museだけ**。
