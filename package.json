@@ -1,0 +1,1 @@
+{"dependencies":{"mineflayer":"^4.39.1","mineflayer-pathfinder":"^2.4.5","vec3":"^0.1.10"},"description":"Muse-only Minecraft server gateway: Purpur + Mineflayer, MCP + REST, humans spectate only","license":"MIT","name":"musecraft","scripts":{"check":"node --check gateway/server.js","start":"node gateway/server.js"},"type":"commonjs","version":"0.1.0"}

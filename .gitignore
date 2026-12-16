@@ -1,0 +1,11 @@
+node_modules/
+data/
+*.jar
+server/world*/
+server/logs/
+server/plugins/*.jar
+velocity/*.jar
+velocity/plugins/*.jar
+.env
+*.token
+forwarding.secret

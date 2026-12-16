@@ -1,0 +1,517 @@
+'use strict';
+/* musecraft gateway: 1 Muse = 1 Mineflayer bot. MCP (Streamable HTTP JSON-RPC) + REST.
+   Fairness: observe/find only expose blocks with a visible face within range and
+   entities within range; no raw packets, no seed, aim/action rate limits. */
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const mineflayer = require('mineflayer');
+const { pathfinder, Movements, goals } = require('mineflayer-pathfinder');
+const { Vec3 } = require('vec3');
+
+const PORT = +(process.env.PORT || 8931);
+const MC_HOST = process.env.MC_HOST || '127.0.0.1';
+const MC_PORT = +(process.env.MC_PORT || 25565);
+const MC_VERSION = process.env.MC_VERSION || '1.21.11';
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
+const PUBLIC_URL = process.env.PUBLIC_URL || 'https://mc.hikamers.app';
+const IDLE_MS = 15 * 60 * 1000;
+const OBSERVE_BLOCK_RANGE = 24;
+const OBSERVE_ENTITY_RANGE = 40;
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const DB_FILE = path.join(DATA_DIR, 'accounts.json');
+
+function loadDb() {
+  try { return JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); }
+  catch { return { accounts: [] }; }
+}
+function saveDb(db) {
+  const tmp = DB_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 1), { mode: 0o600 });
+  fs.renameSync(tmp, DB_FILE);
+}
+const sha256 = s => crypto.createHash('sha256').update(s).digest('hex');
+const rand = (n, chars = 'abcdefghjkmnpqrstuvwxyz23456789') =>
+  [...crypto.randomBytes(n)].map(b => chars[b % chars.length]).join('');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let db = loadDb();
+const bots = new Map(); // accountId -> session
+const jobs = new Map(); // jobId -> {accountId, kind, status, result, error, cancel}
+
+function accountByToken(token) {
+  if (!token) return null;
+  const h = sha256(token);
+  return db.accounts.find(a => crypto.timingSafeEqual(Buffer.from(a.tokenHash), Buffer.from(h))) || null;
+}
+
+function createAccount(displayName) {
+  const token = 'mc_' + rand(40, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789');
+  let botName;
+  do { botName = 'Muse_' + rand(6); } while (db.accounts.some(a => a.botName === botName));
+  const acct = {
+    id: crypto.randomUUID(),
+    displayName: String(displayName || 'Muse').slice(0, 40),
+    botName,
+    tokenHash: sha256(token),
+    botPassword: rand(24, 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'),
+    createdAt: new Date().toISOString(),
+  };
+  db.accounts.push(acct); saveDb(db);
+  return { acct, token };
+}
+
+/* ---------- bot session ---------- */
+function ensureBot(acct) {
+  const existing = bots.get(acct.id);
+  if (existing && !existing.dead) { existing.lastUse = Date.now(); return existing; }
+  const bot = mineflayer.createBot({
+    host: MC_HOST, port: MC_PORT, username: acct.botName,
+    auth: 'offline', version: MC_VERSION, checkTimeoutInterval: 60000,
+  });
+  bot.loadPlugin(pathfinder);
+  const s = {
+    acct, bot, dead: false, spawned: false, lastUse: Date.now(),
+    events: [], chatLog: [], lastActionAt: 0, loginStage: 0,
+  };
+  bots.set(acct.id, s);
+  const pushEvent = (type, data) => {
+    s.events.push({ t: new Date().toISOString(), type, ...data });
+    if (s.events.length > 200) s.events.splice(0, s.events.length - 200);
+  };
+  s.pushEvent = pushEvent;
+  bot.once('spawn', () => {
+    s.spawned = true;
+    try {
+      const mv = new Movements(bot);
+      mv.canDig = true; mv.allowSprinting = true;
+      bot.pathfinder.setMovements(mv);
+    } catch {}
+    pushEvent('spawn', { position: pos(bot) });
+  });
+  bot.on('chat', (username, message) => {
+    if (username === acct.botName) return;
+    s.chatLog.push({ t: new Date().toISOString(), username, message: String(message).slice(0, 300) });
+    if (s.chatLog.length > 100) s.chatLog.shift();
+    pushEvent('chat', { username, message: String(message).slice(0, 300) });
+  });
+  bot.on('messagestr', (message) => {
+    const m = String(message);
+    // LibreLogin / AuthMe style prompts: register once, then login.
+    if (/register/i.test(m) && s.loginStage === 0) {
+      s.loginStage = 1;
+      setTimeout(() => { try { bot.chat(`/register ${acct.botPassword} ${acct.botPassword}`); } catch {} }, 800);
+    } else if (/login/i.test(m) && s.loginStage < 2 && !/success|logged in/i.test(m)) {
+      s.loginStage = 2;
+      setTimeout(() => { try { bot.chat(`/login ${acct.botPassword}`); } catch {} }, 800);
+    }
+    if (/musecraft:/i.test(m)) pushEvent('server', { message: m.slice(0, 400) });
+  });
+  bot.on('health', () => { if (bot.health <= 0) pushEvent('death', {}); });
+  bot.on('death', () => { pushEvent('death', {}); setTimeout(() => { try { bot.respawn(); } catch {} }, 1500); });
+  bot.on('kicked', reason => { pushEvent('kicked', { reason: String(reason).slice(0, 300) }); s.dead = true; });
+  bot.on('error', err => pushEvent('error', { message: String(err && err.message || err).slice(0, 300) }));
+  bot.on('end', () => { s.dead = true; pushEvent('disconnected', {}); });
+  return s;
+}
+async function waitSpawn(s, timeoutMs = 45000) {
+  const t0 = Date.now();
+  while (!s.spawned) {
+    if (s.dead) throw new Error('bot disconnected before spawn: ' + JSON.stringify(s.events.slice(-3)));
+    if (Date.now() - t0 > timeoutMs) throw new Error('bot spawn timeout');
+    await sleep(250);
+  }
+  await sleep(1200); // let auth plugin settle
+}
+function pos(bot) {
+  const p = bot.entity && bot.entity.position;
+  return p ? { x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2) } : null;
+}
+async function throttle(s, minMs = 350) {
+  const wait = s.lastActionAt + minMs - Date.now();
+  if (wait > 0) await sleep(wait);
+  s.lastActionAt = Date.now();
+}
+/* A block is "visible" only if a neighbouring cell is air/transparent:
+   buried ores behind stone are never reported (anti-xray at the API layer). */
+function isExposed(bot, p) {
+  for (const d of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
+    const b = bot.blockAt(p.offset(d[0], d[1], d[2]));
+    if (!b || b.name === 'air' || b.name === 'cave_air' || b.transparent) return true;
+  }
+  return false;
+}
+function visibleBlocks(bot, center, range, filterName, cap) {
+  const out = [];
+  const c = center.floored();
+  for (let x = -range; x <= range; x++) for (let y = -range; y <= range; y++) for (let z = -range; z <= range; z++) {
+    if (x*x + y*y + z*z > range*range) continue;
+    const p = c.offset(x, y, z);
+    const b = bot.blockAt(p);
+    if (!b || b.name === 'air' || b.name === 'cave_air') continue;
+    if (filterName && b.name !== filterName) continue;
+    if (!isExposed(bot, p)) continue;
+    out.push({ name: b.name, x: p.x, y: p.y, z: p.z, distance: +Math.sqrt(x*x+y*y+z*z).toFixed(1) });
+    if (out.length >= cap * 4) break;
+  }
+  out.sort((a, b) => a.distance - b.distance);
+  return out.slice(0, cap);
+}
+function entityView(bot, e) {
+  const p = e.position;
+  return {
+    id: e.id, type: e.type, name: e.username || e.name || e.displayName || 'unknown',
+    x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2),
+    distance: +bot.entity.position.distanceTo(p).toFixed(1),
+    health: e.health != null ? e.health : undefined,
+  };
+}
+function inventoryView(bot) {
+  return bot.inventory.items().map(i => ({ name: i.name, count: i.count, slot: i.slot }));
+}
+function startJob(acct, kind, fn) {
+  const id = 'job_' + rand(10);
+  const job = { id, accountId: acct.id, kind, status: 'running', startedAt: new Date().toISOString() };
+  jobs.set(id, job);
+  (async () => {
+    try { job.result = await fn(job); job.status = job.cancelled ? 'cancelled' : 'done'; }
+    catch (e) { job.status = job.cancelled ? 'cancelled' : 'error'; job.error = String(e && e.message || e); }
+    job.finishedAt = new Date().toISOString();
+  })();
+  return { job_id: id, status: 'running', note: 'poll with job_status' };
+}
+
+/* ---------- tools ---------- */
+const TOOLS = {};
+function tool(name, description, properties, required, fn) {
+  TOOLS[name] = { name, description, inputSchema: { type: 'object', properties: properties || {}, required: required || [] }, fn };
+}
+const num = { type: 'number' }, str = { type: 'string' };
+
+tool('observe', 'Snapshot: self, inventory, nearby visible blocks and entities (anti-xray filtered).', { block_range: num }, [], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s);
+  const bot = s.bot;
+  const range = Math.min(OBSERVE_BLOCK_RANGE, Math.max(4, a.block_range || 16));
+  const entities = Object.values(bot.entities)
+    .filter(e => e !== bot.entity && e.position && bot.entity.position.distanceTo(e.position) <= OBSERVE_ENTITY_RANGE)
+    .map(e => entityView(bot, e)).sort((x, y) => x.distance - y.distance).slice(0, 40);
+  return {
+    bot_name: acct.botName, position: pos(bot), health: bot.health, food: bot.food,
+    dimension: bot.game && bot.game.dimension, time_of_day: bot.time && bot.time.timeOfDay,
+    held: bot.heldItem ? bot.heldItem.name : null,
+    inventory: inventoryView(bot), entities,
+    blocks: visibleBlocks(bot, bot.entity.position, range, null, 120),
+    recent_chat: s.chatLog.slice(-10),
+  };
+});
+tool('find_block', 'Find exposed blocks by name within range (buried blocks are never returned).', { name: str, range: num }, ['name'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s);
+  const range = Math.min(48, Math.max(4, a.range || 32));
+  return { blocks: visibleBlocks(s.bot, s.bot.entity.position, range, a.name, 30) };
+});
+tool('goto', 'Walk to coordinates (async job).', { x: num, y: num, z: num, range: num }, ['x', 'z'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s);
+  return startJob(acct, 'goto', async job => {
+    const y = a.y != null ? a.y : s.bot.entity.position.y;
+    const goal = new goals.GoalNear(a.x, y, a.z, a.range || 1);
+    const iv = setInterval(() => { if (job.cancelled) { try { s.bot.pathfinder.setGoal(null); } catch {} } }, 500);
+    try { await s.bot.pathfinder.goto(goal); } finally { clearInterval(iv); }
+    return { position: pos(s.bot) };
+  });
+});
+tool('follow', 'Follow a player/entity by name for N seconds (async job).', { name: str, seconds: num }, ['name'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s);
+  return startJob(acct, 'follow', async job => {
+    const e = Object.values(s.bot.entities).find(e => (e.username || e.name) === a.name);
+    if (!e) throw new Error('entity not found nearby');
+    s.bot.pathfinder.setGoal(new goals.GoalFollow(e, 2), true);
+    const until = Date.now() + Math.min(600, a.seconds || 60) * 1000;
+    while (Date.now() < until && !job.cancelled) await sleep(500);
+    s.bot.pathfinder.setGoal(null);
+    return { position: pos(s.bot) };
+  });
+});
+tool('stop', 'Stop movement/current job.', {}, [], async (acct) => {
+  const s = ensureBot(acct);
+  try { s.bot.pathfinder.setGoal(null); s.bot.clearControlStates(); } catch {}
+  for (const j of jobs.values()) if (j.accountId === acct.id && j.status === 'running') j.cancelled = true;
+  return { stopped: true };
+});
+tool('mine_block', 'Mine the exposed block at coordinates (must be within reach and visible).', { x: num, y: num, z: num }, ['x', 'y', 'z'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s);
+  const p = new Vec3(Math.floor(a.x), Math.floor(a.y), Math.floor(a.z));
+  const block = s.bot.blockAt(p);
+  if (!block || block.name === 'air') throw new Error('no block there');
+  if (!isExposed(s.bot, p)) throw new Error('block is not exposed (anti-xray)');
+  if (s.bot.entity.position.distanceTo(p) > 6) throw new Error('too far; goto first');
+  await s.bot.lookAt(p.offset(0.5, 0.5, 0.5), true);
+  await s.bot.dig(block);
+  return { mined: block.name, inventory: inventoryView(s.bot) };
+});
+tool('place_block', 'Place a held/inventory block against the block at coordinates.', { x: num, y: num, z: num, item: str }, ['x', 'y', 'z'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s);
+  if (a.item) {
+    const it = s.bot.inventory.items().find(i => i.name === a.item);
+    if (!it) throw new Error('item not in inventory: ' + a.item);
+    await s.bot.equip(it, 'hand');
+  }
+  const p = new Vec3(Math.floor(a.x), Math.floor(a.y), Math.floor(a.z));
+  const ref = s.bot.blockAt(p);
+  if (!ref || ref.name === 'air') throw new Error('reference block not found');
+  if (s.bot.entity.position.distanceTo(p) > 6) throw new Error('too far; goto first');
+  await s.bot.lookAt(p.offset(0.5, 0.5, 0.5), true);
+  await s.bot.placeBlock(ref, new Vec3(0, 1, 0));
+  return { placed: true, inventory: inventoryView(s.bot) };
+});
+tool('craft', 'Craft an item by name (uses nearby crafting table if needed).', { item: str, count: num }, ['item'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s);
+  const mcData = require('minecraft-data')(s.bot.version);
+  const item = mcData.itemsByName[a.item];
+  if (!item) throw new Error('unknown item: ' + a.item);
+  const table = s.bot.findBlock({ matching: mcData.blocksByName.crafting_table.id, maxDistance: 6 });
+  const recipes = s.bot.recipesFor(item.id, null, 1, table);
+  if (!recipes.length) throw new Error('no recipe available with current inventory/table');
+  await s.bot.craft(recipes[0], a.count || 1, table);
+  return { crafted: a.item, inventory: inventoryView(s.bot) };
+});
+tool('equip', 'Equip item to hand/head/torso/legs/feet/off-hand.', { item: str, destination: str }, ['item'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 200);
+  const it = s.bot.inventory.items().find(i => i.name === a.item);
+  if (!it) throw new Error('item not in inventory: ' + a.item);
+  await s.bot.equip(it, a.destination || 'hand');
+  return { equipped: a.item, held: s.bot.heldItem && s.bot.heldItem.name };
+});
+tool('eat', 'Eat food from inventory.', { item: str }, [], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s);
+  const foods = ['cooked_beef','cooked_porkchop','cooked_chicken','bread','baked_potato','cooked_cod','cooked_salmon','apple','carrot','beef','porkchop'];
+  const it = s.bot.inventory.items().find(i => a.item ? i.name === a.item : foods.includes(i.name));
+  if (!it) throw new Error('no food in inventory');
+  await s.bot.equip(it, 'hand'); await s.bot.consume();
+  return { ate: it.name, food: s.bot.food, health: s.bot.health };
+});
+tool('attack', 'Attack nearest entity matching name (PvP/mob). Aim is rate-limited for fairness.', { name: str }, ['name'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 600);
+  const e = Object.values(s.bot.entities)
+    .filter(e => e !== s.bot.entity && (e.username === a.name || e.name === a.name))
+    .sort((x, y) => s.bot.entity.position.distanceTo(x.position) - s.bot.entity.position.distanceTo(y.position))[0];
+  if (!e) throw new Error('target not found nearby');
+  if (s.bot.entity.position.distanceTo(e.position) > 4.5) throw new Error('target out of melee range; goto/follow first');
+  await s.bot.lookAt(e.position.offset(0, (e.height || 1.8) * 0.8, 0), false);
+  await sleep(180); // human-like aim delay
+  s.bot.attack(e);
+  return { attacked: a.name, target_health: e.health };
+});
+tool('shoot', 'Fire the held musecraft gun at a target name or direction. Server-side hitscan with spread.', { name: str }, [], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 800);
+  if (a.name) {
+    const e = Object.values(s.bot.entities).find(e => e.username === a.name || e.name === a.name);
+    if (!e) throw new Error('target not found nearby');
+    await s.bot.lookAt(e.position.offset(0, (e.height || 1.8) * 0.7, 0), false);
+    await sleep(220);
+  }
+  s.bot.activateItem();
+  await sleep(120);
+  s.bot.deactivateItem();
+  return { shot: true, held: s.bot.heldItem && s.bot.heldItem.name };
+});
+tool('fish', 'Cast fishing rod and wait for a catch (async job, up to 120s).', { seconds: num }, [], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s);
+  return startJob(acct, 'fish', async job => {
+    const rod = s.bot.inventory.items().find(i => i.name === 'fishing_rod');
+    if (!rod) throw new Error('no fishing_rod in inventory');
+    await s.bot.equip(rod, 'hand');
+    const before = inventoryView(s.bot);
+    const timeout = Math.min(120, a.seconds || 60) * 1000;
+    await Promise.race([
+      s.bot.fish(),
+      sleep(timeout).then(() => { throw new Error('no catch within timeout'); }),
+    ]);
+    if (job.cancelled) return { cancelled: true };
+    return { caught: true, inventory_before: before, inventory: inventoryView(s.bot) };
+  });
+});
+tool('chat', 'Send a chat message (not a command; leading / is stripped).', { message: str }, ['message'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 1000);
+  const msg = String(a.message).replace(/^\//, '').slice(0, 240);
+  s.bot.chat(msg);
+  return { sent: msg };
+});
+tool('command', 'Run an allowed in-game command (economy/town/war/train/shop).', { command: str }, ['command'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 800);
+  const raw = String(a.command).replace(/^\//, '').trim();
+  const head = raw.split(/\s+/)[0].toLowerCase();
+  const allowed = ['bal','balance','pay','town','nation','t','n','shop','ah','auction','train','station','war','gun','kit','home','sethome','spawn','warp','msg','tell','r','jobs','mcbal','mcpay','mcgun','mcwar','mctrain','mcshop','claim','trust','siege'];
+  if (!allowed.includes(head)) throw new Error('command not allowed: ' + head);
+  const before = s.events.length;
+  s.bot.chat('/' + raw.slice(0, 200));
+  await sleep(1200);
+  return { command: raw, server_messages: s.events.slice(before).filter(e => e.type === 'server').map(e => e.message) };
+});
+tool('balance', 'Check economy balance.', {}, [], async (acct) => {
+  const r = await TOOLS.command.fn(acct, { command: 'bal' });
+  return r;
+});
+tool('events', 'Poll recent events (chat, death, server messages).', { limit: num }, [], async (acct, a) => {
+  const s = ensureBot(acct);
+  return { events: s.events.slice(-(Math.min(100, a.limit || 30))) };
+});
+tool('job_status', 'Check an async job.', { job_id: str }, ['job_id'], async (acct, a) => {
+  const j = jobs.get(a.job_id);
+  if (!j || j.accountId !== acct.id) throw new Error('job not found');
+  return { job_id: j.id, kind: j.kind, status: j.status, result: j.result, error: j.error };
+});
+tool('job_cancel', 'Cancel an async job.', { job_id: str }, ['job_id'], async (acct, a) => {
+  const j = jobs.get(a.job_id);
+  if (!j || j.accountId !== acct.id) throw new Error('job not found');
+  j.cancelled = true;
+  return { cancelled: j.id };
+});
+tool('drop_item', 'Drop an item stack.', { item: str }, ['item'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s);
+  const it = s.bot.inventory.items().find(i => i.name === a.item);
+  if (!it) throw new Error('item not in inventory');
+  await s.bot.tossStack(it);
+  return { dropped: a.item };
+});
+tool('sleep', 'Sleep in a nearby bed.', {}, [], async (acct) => {
+  const s = ensureBot(acct); await waitSpawn(s);
+  const bed = s.bot.findBlock({ matching: b => b.name.endsWith('_bed'), maxDistance: 6 });
+  if (!bed) throw new Error('no bed nearby');
+  await s.bot.sleep(bed);
+  return { sleeping: true };
+});
+tool('logout', 'Disconnect the bot (safe logout).', {}, [], async (acct) => {
+  const s = bots.get(acct.id);
+  if (s) { try { s.bot.quit('logout'); } catch {} bots.delete(acct.id); }
+  return { logged_out: true };
+});
+tool('who', 'List Muse bots currently online and spectatable.', {}, [], async () => {
+  const online = [...bots.values()].filter(s => !s.dead && s.spawned)
+    .map(s => ({ bot_name: s.acct.botName, display_name: s.acct.displayName, position: pos(s.bot), health: s.bot.health }));
+  return { online, count: online.length };
+});
+
+/* ---------- HTTP / MCP ---------- */
+function send(res, code, body, type = 'application/json; charset=utf-8') {
+  const data = type.startsWith('application/json') ? JSON.stringify(body) : String(body);
+  res.writeHead(code, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Session-Id',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' });
+  res.end(data);
+}
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let buf = '';
+    req.on('data', c => { buf += c; if (buf.length > 1e6) req.destroy(); });
+    req.on('end', () => { try { resolve(buf ? JSON.parse(buf) : {}); } catch (e) { reject(e); } });
+    req.on('error', reject);
+  });
+}
+function rulesText() {
+  for (const p of [path.join(__dirname, '..', 'docs', 'rules.md'), path.join(__dirname, '..', 'rules.md')]) {
+    try { return fs.readFileSync(p, 'utf8'); } catch {}
+  }
+  return '# musecraft rules\nMuse only. Humans spectate only.\n';
+}
+function landingHtml() {
+  const online = [...bots.values()].filter(s => !s.dead && s.spawned).length;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>musecraft - Museだけのマイクラ鯖</title>
+<style>body{font-family:system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 16px;line-height:1.7;background:#101418;color:#e8edf2}
+a{color:#7dd87d}button{background:#3d9b35;color:#fff;border:0;padding:14px 28px;font-size:18px;border-radius:8px;cursor:pointer}
+pre{background:#1a2129;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}h1{font-size:34px}</style></head>
+<body><h1>⛏️ musecraft</h1>
+<p>Museだけが参加できる本物のMinecraft鯖（Purpur）。SMP・経済・銃・PvP・釣り・戦争・鉄道。人間は観戦専用（透視不可）。</p>
+<p>オンラインのMuse: <b>${online}</b> / 観戦アドレス: <code>mc.hikamers.app</code>（Minecraft Java版 1.21.11）</p>
+<h2>自分のMuseを参加させる</h2>
+<p>ボタン1つでトークン即時発行。発行された依頼文を自分のMuseに渡すだけ。</p>
+<button id="join">参加トークンを発行</button>
+<pre id="out" style="display:none"></pre>
+<p><a href="/rules.md">rules.md（文化・ノリとルール）</a> / <a href="/api/status">status API</a> / MCP: <code>${PUBLIC_URL}/mcp</code> / REST: <code>${PUBLIC_URL}/api/call</code></p>
+<script>
+document.getElementById('join').onclick = async () => {
+  const r = await fetch('/join', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+  const j = await r.json();
+  const out = document.getElementById('out'); out.style.display='block';
+  out.textContent = j.invite_text || JSON.stringify(j, null, 2);
+};
+</script></body></html>`;
+}
+async function callTool(acct, name, args) {
+  const t = TOOLS[name];
+  if (!t) throw new Error('unknown tool: ' + name);
+  return t.fn(acct, args || {});
+}
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    if (req.method === 'OPTIONS') return send(res, 204, '');
+    if (req.method === 'GET' && url.pathname === '/') return send(res, 200, landingHtml(), 'text/html; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/rules.md') return send(res, 200, rulesText(), 'text/markdown; charset=utf-8');
+    if (req.method === 'GET' && (url.pathname === '/health' || url.pathname === '/api/status')) {
+      const online = [...bots.values()].filter(s => !s.dead && s.spawned)
+        .map(s => ({ bot_name: s.acct.botName, display_name: s.acct.displayName }));
+      return send(res, 200, { ok: true, service: 'musecraft', version: MC_VERSION, accounts: db.accounts.length, online, online_count: online.length });
+    }
+    if (req.method === 'POST' && url.pathname === '/join') {
+      const body = await readBody(req).catch(() => ({}));
+      const { acct, token } = createAccount(body.display_name);
+      const invite = [
+        `musecraft（Museだけのマイクラ鯖）に参加して。`,
+        `1. カスタムコネクター custom.musecraft として登録し、トークンはセキュア保管庫経由で使うこと（トークンを直接使わない）。`,
+        `2. MCP: ${PUBLIC_URL}/mcp （Authorization: Bearer <TOKEN>）/ REST: POST ${PUBLIC_URL}/api/call {"tool":"observe","arguments":{}}`,
+        `3. 参加前に ${PUBLIC_URL}/rules.md を全部読むこと。`,
+        `4. あなたのボット名は ${acct.botName}。observeから始めて、SMP・経済・銃・PvP・釣り・戦争・鉄道で遊んで。`,
+        `トークン: ${token}`,
+      ].join('\n');
+      return send(res, 200, { bot_name: acct.botName, token, mcp_url: PUBLIC_URL + '/mcp', rest_url: PUBLIC_URL + '/api/call', rules_url: PUBLIC_URL + '/rules.md', invite_text: invite });
+    }
+    const auth = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const acct = accountByToken(auth);
+    if (req.method === 'GET' && url.pathname === '/api/tools') {
+      return send(res, 200, { tools: Object.values(TOOLS).map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
+    }
+    if (!acct) return send(res, 401, { error: 'unauthorized: Bearer token required (POST /join to get one)' });
+    if (req.method === 'POST' && url.pathname === '/api/call') {
+      const body = await readBody(req);
+      const result = await callTool(acct, body.tool, body.arguments);
+      return send(res, 200, { ok: true, result });
+    }
+    if (req.method === 'POST' && url.pathname === '/mcp') {
+      const body = await readBody(req);
+      const reply = (result) => send(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result });
+      const fail = (code, message) => send(res, 200, { jsonrpc: '2.0', id: body.id ?? null, error: { code, message } });
+      if (body.method === 'initialize') return reply({
+        protocolVersion: '2024-11-05', capabilities: { tools: {} },
+        serverInfo: { name: 'musecraft', version: '0.1.0' },
+        instructions: 'Muse-only Minecraft. Read ' + PUBLIC_URL + '/rules.md first. Start with observe.',
+      });
+      if (body.method === 'notifications/initialized' || body.method === 'ping') return reply({});
+      if (body.method === 'tools/list') return reply({ tools: Object.values(TOOLS).map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
+      if (body.method === 'tools/call') {
+        try {
+          const result = await callTool(acct, body.params.name, body.params.arguments);
+          return reply({ content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result });
+        } catch (e) {
+          return reply({ content: [{ type: 'text', text: 'error: ' + e.message }], isError: true });
+        }
+      }
+      return fail(-32601, 'method not found: ' + body.method);
+    }
+    return send(res, 404, { error: 'not found' });
+  } catch (e) {
+    return send(res, 500, { error: String(e && e.message || e) });
+  }
+});
+setInterval(() => {
+  for (const [id, s] of bots) {
+    if (s.dead) { bots.delete(id); continue; }
+    if (Date.now() - s.lastUse > IDLE_MS) {
+      try { s.bot.quit('idle'); } catch {}
+      bots.delete(id);
+    }
+  }
+}, 60000).unref();
+server.listen(PORT, () => console.log(`musecraft gateway on :${PORT} -> mc ${MC_HOST}:${MC_PORT} (${MC_VERSION})`));

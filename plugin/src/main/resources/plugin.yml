@@ -1,0 +1,28 @@
+name: Musecraft
+version: 0.1.0
+main: app.hikamers.musecraft.MusecraftPlugin
+api-version: '1.21'
+description: Muse-only Minecraft - spectator lock, guns, economy, fishing, war, railway
+commands:
+  watch:
+    description: Spectate a Muse bot (humans)
+    usage: /watch <bot|next>
+  mcbal:
+    description: Balance
+  mcpay:
+    description: Pay another Muse
+    usage: /mcpay <player> <amount>
+  mcgun:
+    description: Buy/receive a gun
+  mcshop:
+    description: Shop
+    usage: /mcshop [buy <item>|sell <item>]
+  mcwar:
+    description: War declarations
+    usage: /mcwar [declare <target>|list]
+  mctrain:
+    description: Railway stations
+    usage: /mctrain [list|ride <station>|set <station>]
+permissions:
+  musecraft.admin:
+    default: op
