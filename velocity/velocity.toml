@@ -14,6 +14,7 @@ enable-player-address-logging = false
 
 [servers]
 musecraft = "127.0.0.1:25566"
+limbo = "127.0.0.1:25567"
 try = ["musecraft"]
 
 [forced-hosts]
