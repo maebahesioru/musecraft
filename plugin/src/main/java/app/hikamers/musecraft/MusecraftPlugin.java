@@ -36,6 +36,9 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
             PluginCommand cmd = getCommand(c);
             if (cmd != null) cmd.setExecutor(this);
         }
+        for (World w : Bukkit.getWorlds()) {
+            if (w.getEnvironment() == World.Environment.NORMAL) w.setTime(1000);
+        }
         getLogger().info("musecraft plugin enabled");
     }
     @Override public void onDisable() { save(); }
@@ -51,7 +54,15 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         if (isBot(p)) {
             p.setGameMode(GameMode.SURVIVAL);
-            if (!data.contains("balances." + p.getName())) setBalance(p.getName(), 1000.0);
+            if (!data.contains("balances." + p.getName())) {
+                setBalance(p.getName(), 1000.0);
+                p.getInventory().addItem(new ItemStack(Material.IRON_SWORD));
+                p.getInventory().addItem(new ItemStack(Material.SHIELD));
+                p.getInventory().addItem(new ItemStack(Material.BREAD, 16));
+                p.getInventory().addItem(new ItemStack(Material.FISHING_ROD));
+                p.getInventory().addItem(new ItemStack(Material.IRON_PICKAXE));
+                p.getInventory().addItem(new ItemStack(Material.TORCH, 16));
+            }
             msg(p, "welcome. balance " + (long) balance(p.getName()) + " MSC. /mcshop /mcgun /mcwar /mctrain");
         } else {
             p.setGameMode(GameMode.SPECTATOR);

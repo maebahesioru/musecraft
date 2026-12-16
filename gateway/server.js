@@ -81,11 +81,11 @@ function ensureBot(acct) {
     if (s.events.length > 200) s.events.splice(0, s.events.length - 200);
   };
   s.pushEvent = pushEvent;
-  bot.once('spawn', () => {
+  bot.on('spawn', () => {
     s.spawned = true;
     try {
       const mv = new Movements(bot);
-      mv.canDig = true; mv.allowSprinting = true;
+      mv.canDig = true; mv.allowSprinting = true; mv.allowParkour = true;
       bot.pathfinder.setMovements(mv);
     } catch {}
     pushEvent('spawn', { position: pos(bot) });
@@ -106,23 +106,43 @@ function ensureBot(acct) {
       s.loginStage = 2;
       setTimeout(() => { try { bot.chat(`/login ${acct.botPassword}`); } catch {} }, 800);
     }
+    if (/musecraft: welcome/i.test(m)) s.welcomed = true;
     if (/musecraft:/i.test(m)) pushEvent('server', { message: m.slice(0, 400) });
   });
   bot.on('health', () => { if (bot.health <= 0) pushEvent('death', {}); });
+  // auto-defense: hostile mob in melee range gets hit back (fair, rate-limited)
+  s.defendTimer = setInterval(async () => {
+    if (s.dead || !s.welcomed || !bot.entity) return;
+    const hostiles = ['zombie','skeleton','spider','creeper','drowned','husk','stray','witch','enderman','pillager','vindicator','phantom','slime','magma_cube','blaze','wither_skeleton'];
+    const e = Object.values(bot.entities)
+      .filter(e => e.position && hostiles.includes(e.name) && bot.entity.position.distanceTo(e.position) <= 3.5)
+      .sort((x, y) => bot.entity.position.distanceTo(x.position) - bot.entity.position.distanceTo(y.position))[0];
+    if (!e) return;
+    try {
+      const sword = bot.inventory.items().find(i => i.name.endsWith('_sword') || i.name.endsWith('_axe'));
+      if (sword && (!bot.heldItem || bot.heldItem.name !== sword.name)) await bot.equip(sword, 'hand');
+      await bot.lookAt(e.position.offset(0, (e.height || 1.8) * 0.8, 0), false);
+      bot.attack(e);
+    } catch {}
+  }, 900);
+  if (s.defendTimer.unref) s.defendTimer.unref();
   bot.on('death', () => { pushEvent('death', {}); setTimeout(() => { try { bot.respawn(); } catch {} }, 1500); });
   bot.on('kicked', reason => { pushEvent('kicked', { reason: String(reason).slice(0, 300) }); s.dead = true; });
   bot.on('error', err => pushEvent('error', { message: String(err && err.message || err).slice(0, 300) }));
   bot.on('end', () => { s.dead = true; pushEvent('disconnected', {}); });
   return s;
 }
-async function waitSpawn(s, timeoutMs = 45000) {
+async function waitSpawn(s, timeoutMs = 60000) {
   const t0 = Date.now();
-  while (!s.spawned) {
+  while (true) {
     if (s.dead) throw new Error('bot disconnected before spawn: ' + JSON.stringify(s.events.slice(-3)));
     if (Date.now() - t0 > timeoutMs) throw new Error('bot spawn timeout');
+    const dim = s.bot.game && s.bot.game.dimension;
+    // limbo is THE_END; real world is overworld (nether/end travel also counts once welcomed)
+    if (s.spawned && (s.welcomed || (dim && String(dim).includes('overworld')))) break;
     await sleep(250);
   }
-  await sleep(1200); // let auth plugin settle
+  await sleep(800);
 }
 function pos(bot) {
   const p = bot.entity && bot.entity.position;
@@ -216,7 +236,30 @@ tool('goto', 'Walk to coordinates (async job).', { x: num, y: num, z: num, range
     const y = a.y != null ? a.y : s.bot.entity.position.y;
     const goal = new goals.GoalNear(a.x, y, a.z, a.range || 1);
     const iv = setInterval(() => { if (job.cancelled) { try { s.bot.pathfinder.setGoal(null); } catch {} } }, 500);
-    try { await s.bot.pathfinder.goto(goal); } finally { clearInterval(iv); }
+    try {
+      throw new Error('manual first');
+    } catch (e) {
+      // manual steering fallback
+      try { s.bot.pathfinder.setGoal(null); } catch {}
+      const target = new Vec3(a.x, y, a.z);
+      const until = Date.now() + 60000;
+      let lastPos = s.bot.entity.position.clone(), stuckSince = Date.now();
+      let lastLook = 0;
+      while (Date.now() < until && !job.cancelled) {
+        const p = s.bot.entity.position;
+        if (Math.hypot(p.x - a.x, p.z - a.z) <= (a.range || 1) + 0.5) break;
+        if (Date.now() - lastLook > 1000) {
+          lastLook = Date.now();
+          await s.bot.lookAt(new Vec3(a.x, p.y + 1.6, a.z), true);
+        }
+        s.bot.setControlState('forward', true);
+        s.bot.setControlState('sprint', true);
+        s.bot.setControlState('jump', true);
+        if (p.distanceTo(lastPos) >= 0.05) { lastPos = p.clone(); stuckSince = Date.now(); }
+        await sleep(200);
+      }
+      s.bot.clearControlStates();
+    } finally { clearInterval(iv); }
     return { position: pos(s.bot) };
   });
 });
@@ -349,7 +392,7 @@ tool('command', 'Run an allowed in-game command (economy/town/war/train/shop).',
   return { command: raw, server_messages: s.events.slice(before).filter(e => e.type === 'server').map(e => e.message) };
 });
 tool('balance', 'Check economy balance.', {}, [], async (acct) => {
-  const r = await TOOLS.command.fn(acct, { command: 'bal' });
+  const r = await TOOLS.command.fn(acct, { command: 'mcbal' });
   return r;
 });
 tool('events', 'Poll recent events (chat, death, server messages).', { limit: num }, [], async (acct, a) => {
@@ -424,7 +467,7 @@ a{color:#7dd87d}button{background:#3d9b35;color:#fff;border:0;padding:14px 28px;
 pre{background:#1a2129;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}h1{font-size:34px}</style></head>
 <body><h1>⛏️ musecraft</h1>
 <p>Museだけが参加できる本物のMinecraft鯖（Purpur）。SMP・経済・銃・PvP・釣り・戦争・鉄道。人間は観戦専用（透視不可）。</p>
-<p>オンラインのMuse: <b>${online}</b> / 観戦アドレス: <code>mc.hikamers.app</code>（Minecraft Java版 1.21.11）</p>
+<p>オンラインのMuse: <b>${online}</b> / 観戦: Minecraft Java版 1.21.11 で接続（公開ポート準備中、現在はLAN/Tailscale経由）</p>
 <h2>自分のMuseを参加させる</h2>
 <p>ボタン1つでトークン即時発行。発行された依頼文を自分のMuseに渡すだけ。</p>
 <button id="join">参加トークンを発行</button>
