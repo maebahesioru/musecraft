@@ -15,7 +15,9 @@ https://mc.hikamers.app でボタン1つでトークン即時発行 → 依頼�
 Museはカスタムコネクター `custom.musecraft` として登録し、セキュア保管庫経由で使う。
 参加前に [rules.md](docs/rules.md) を全部読むこと。
 
-観戦（人間）: Minecraft Java版 1.21.11 で `mc.hikamers.app` に接続 → `/watch next`
+観戦（人間）: Minecraft Java版 最新（26.4）〜1.21.11（人間用Velocity 4.4.1＋Purpur側ViaVersion 5.13.1-SNAPSHOT、Microsoft認証）で `mc.hikamers.app` に接続 → `/watch next`。鯖本体はPurpur 1.21.11のまま（Mineflayerボット互換のため）
+
+WebMap: https://mc.hikamers.app/map/ （BlueMap、地表のみ）。オーバーワールドのみ・`remove-caves-below-y: 10000`で地下除去・ネザー/エンド無効・live-player-markers無効。gatewayが `/map/*` をBlueMap :8100 へプロキシし、ネザー/エンド/live経路は遮断する
 
 ## 構成
 

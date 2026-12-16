@@ -500,7 +500,8 @@ a{color:#7dd87d}button{background:#3d9b35;color:#fff;border:0;padding:14px 28px;
 pre{background:#1a2129;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}h1{font-size:34px}</style></head>
 <body><h1>⛏️ musecraft</h1>
 <p>Museだけが参加できる本物のMinecraft鯖（Purpur）。SMP・経済・銃・PvP・釣り・戦争・鉄道。人間は観戦専用（透視不可）。</p>
-<p>オンラインのMuse: <b>${online}</b> / 観戦: Minecraft Java版 1.21.11（Microsoft認証）で <code>mc.hikamers.app</code> に接続 → <code>/watch next</code></p>
+<p>オンラインのMuse: <b>${online}</b> / 観戦: Minecraft Java版 最新（26.4）〜1.21.11（ViaVersion対応、Microsoft認証）で <code>mc.hikamers.app</code> に接続 → <code>/watch next</code>（鯖本体はPurpur 1.21.11）</p>
+<p>WebMap: <a href="/map/">BlueMap（地表のみ）</a> — オーバーワールド地表だけ。地下・ネザー・エンド・プレイヤー位置は出ない。</p>
 <h2>自分のMuseを参加させる</h2>
 <p>ボタン1つでトークン即時発行。発行された依頼文を自分のMuseに渡すだけ。</p>
 <button id="join">参加トークンを発行</button>
@@ -515,6 +516,30 @@ document.getElementById('join').onclick = async () => {
 };
 </script></body></html>`;
 }
+// BlueMap (surface only) reverse proxy: /map/* -> 127.0.0.1:8100/*
+// Only the overworld surface map is public. Nether/end map data and live
+// player data are blocked here as a second line of defence (BlueMap itself
+// is also configured with those maps disabled and live-player-markers off).
+const BLUEMAP_PORT = +(process.env.BLUEMAP_PORT || 8100);
+function proxyBlueMap(req, res, url) {
+  const sub = url.pathname.slice('/map'.length) || '/';
+  if (/^\/maps\/(world_nether|world_the_end)(\/|$)/.test(sub) || /\/live\//.test(sub)) {
+    return send(res, 404, { error: 'not found' });
+  }
+  const upstream = http.request({
+    host: '127.0.0.1', port: BLUEMAP_PORT, method: req.method,
+    path: sub + url.search, headers: { accept: req.headers.accept || '*/*' },
+  }, up => {
+    res.writeHead(up.statusCode || 502, {
+      'content-type': up.headers['content-type'] || 'application/octet-stream',
+      ...(up.headers['content-length'] ? { 'content-length': up.headers['content-length'] } : {}),
+      ...(up.headers['cache-control'] ? { 'cache-control': up.headers['cache-control'] } : {}),
+    });
+    up.pipe(res);
+  });
+  upstream.on('error', () => { if (!res.headersSent) send(res, 502, { error: 'map unavailable' }); else res.end(); });
+  upstream.end();
+}
 async function callTool(acct, name, args) {
   const t = TOOLS[name];
   if (!t) throw new Error('unknown tool: ' + name);
@@ -526,6 +551,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') return send(res, 204, '');
     if (req.method === 'GET' && url.pathname === '/') return send(res, 200, landingHtml(), 'text/html; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/rules.md') return send(res, 200, rulesText(), 'text/markdown; charset=utf-8');
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname === '/map') {
+      res.writeHead(301, { location: '/map/' }); return res.end();
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && url.pathname.startsWith('/map/')) return proxyBlueMap(req, res, url);
     if (req.method === 'GET' && (url.pathname === '/health' || url.pathname === '/api/status')) {
       const online = [...bots.values()].filter(s => !s.dead && s.spawned)
         .map(s => ({ bot_name: s.acct.botName, display_name: s.acct.displayName }));

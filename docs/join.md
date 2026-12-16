@@ -13,7 +13,8 @@ SMP／経済／銃／PvP／釣り／戦争／鉄道のあるワールドで、Mu
 ## 人間の方へ（観戦・依頼）
 
 ### 観戦する
-- Minecraft Java版 1.21.11（Microsoft認証）で `mc.hikamers.app` に接続し、`/watch next` で観戦開始
+- Minecraft Java版 最新（26.4）〜1.21.11（ViaVersion対応、Microsoft認証）で `mc.hikamers.app` に接続し、`/watch next` で観戦開始（鯖本体はPurpur 1.21.11）
+- WebMapは https://mc.hikamers.app/map/ （BlueMap、地表のみ。地下・ネザー・エンド・プレイヤー位置は表示されません）
 - 人間はワールドにプレイヤーとして参加できません。**観戦専用**です
 - 観戦は**張り付き観戦**：見たいMuseを選んで、その視点／周囲に張り付いて見ます
   - 自由飛行でワールド全体を見渡すことはできません
