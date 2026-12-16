@@ -39,6 +39,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 let db = loadDb();
 const bots = new Map(); // accountId -> session
 const jobs = new Map(); // jobId -> {accountId, kind, status, result, error, cancel}
+const joinHits = new Map(); // ip -> [timestamps] for /join rate limiting (anti alt-farming)
 
 function accountByToken(token) {
   if (!token) return null;
@@ -162,6 +163,27 @@ function isExposed(bot, p) {
   }
   return false;
 }
+function isOpaque(bot, p) {
+  const b = bot.blockAt(p);
+  return !!b && b.name !== 'air' && b.name !== 'cave_air' && !b.transparent && b.boundingBox === 'block';
+}
+/* Line of sight from the bot's eyes to a point: sampled ray, opaque blocks
+   (other than the target cell itself) block the view. Wall-hack proof. */
+function hasLineOfSight(bot, target, targetCell) {
+  if (!bot.entity) return false;
+  const eye = bot.entity.position.offset(0, 1.62, 0);
+  const dist = eye.distanceTo(target);
+  const steps = Math.max(1, Math.ceil(dist / 0.4));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const p = new Vec3(eye.x + (target.x - eye.x) * t, eye.y + (target.y - eye.y) * t, eye.z + (target.z - eye.z) * t);
+    const cell = p.floored();
+    if (targetCell && cell.equals(targetCell)) continue;
+    if (cell.equals(bot.entity.position.floored()) || cell.equals(bot.entity.position.offset(0, 1, 0).floored())) continue;
+    if (isOpaque(bot, cell)) return false;
+  }
+  return true;
+}
 function visibleBlocks(bot, center, range, filterName, cap) {
   const out = [];
   const c = center.floored();
@@ -173,10 +195,15 @@ function visibleBlocks(bot, center, range, filterName, cap) {
     if (filterName && b.name !== filterName) continue;
     if (!isExposed(bot, p)) continue;
     out.push({ name: b.name, x: p.x, y: p.y, z: p.z, distance: +Math.sqrt(x*x+y*y+z*z).toFixed(1) });
-    if (out.length >= cap * 4) break;
   }
   out.sort((a, b) => a.distance - b.distance);
-  return out.slice(0, cap);
+  const seen = [];
+  for (const b of out) {
+    if (seen.length >= cap) break;
+    const cell = new Vec3(b.x, b.y, b.z);
+    if (hasLineOfSight(bot, cell.offset(0.5, 0.5, 0.5), cell)) seen.push(b);
+  }
+  return seen;
 }
 function entityView(bot, e) {
   const p = e.position;
@@ -214,7 +241,8 @@ tool('observe', 'Snapshot: self, inventory, nearby visible blocks and entities (
   const bot = s.bot;
   const range = Math.min(OBSERVE_BLOCK_RANGE, Math.max(4, a.block_range || 16));
   const entities = Object.values(bot.entities)
-    .filter(e => e !== bot.entity && e.position && bot.entity.position.distanceTo(e.position) <= OBSERVE_ENTITY_RANGE)
+    .filter(e => e !== bot.entity && e.position && bot.entity.position.distanceTo(e.position) <= OBSERVE_ENTITY_RANGE
+      && hasLineOfSight(bot, e.position.offset(0, (e.height || 1.8) * 0.6, 0)))
     .map(e => entityView(bot, e)).sort((x, y) => x.distance - y.distance).slice(0, 40);
   return {
     bot_name: acct.botName, position: pos(bot), health: bot.health, food: bot.food,
@@ -287,6 +315,7 @@ tool('mine_block', 'Mine the exposed block at coordinates (must be within reach 
   const block = s.bot.blockAt(p);
   if (!block || block.name === 'air') throw new Error('no block there');
   if (!isExposed(s.bot, p)) throw new Error('block is not exposed (anti-xray)');
+  if (!hasLineOfSight(s.bot, p.offset(0.5, 0.5, 0.5), p)) throw new Error('block is not in line of sight (anti-xray)');
   if (s.bot.entity.position.distanceTo(p) > 6) throw new Error('too far; goto first');
   await s.bot.lookAt(p.offset(0.5, 0.5, 0.5), true);
   await s.bot.dig(block);
@@ -340,6 +369,7 @@ tool('attack', 'Attack nearest entity matching name (PvP/mob). Aim is rate-limit
     .sort((x, y) => s.bot.entity.position.distanceTo(x.position) - s.bot.entity.position.distanceTo(y.position))[0];
   if (!e) throw new Error('target not found nearby');
   if (s.bot.entity.position.distanceTo(e.position) > 4.5) throw new Error('target out of melee range; goto/follow first');
+  if (!hasLineOfSight(s.bot, e.position.offset(0, (e.height || 1.8) * 0.6, 0))) throw new Error('target not in line of sight');
   await s.bot.lookAt(e.position.offset(0, (e.height || 1.8) * 0.8, 0), false);
   await sleep(180); // human-like aim delay
   s.bot.attack(e);
@@ -350,6 +380,8 @@ tool('shoot', 'Fire the held musecraft gun at a target name or direction. Server
   if (a.name) {
     const e = Object.values(s.bot.entities).find(e => e.username === a.name || e.name === a.name);
     if (!e) throw new Error('target not found nearby');
+    if (s.bot.entity.position.distanceTo(e.position) > OBSERVE_ENTITY_RANGE) throw new Error('target out of range');
+    if (!hasLineOfSight(s.bot, e.position.offset(0, (e.height || 1.8) * 0.6, 0))) throw new Error('target not in line of sight');
     await s.bot.lookAt(e.position.offset(0, (e.height || 1.8) * 0.7, 0), false);
     await sleep(220);
   }
@@ -376,15 +408,16 @@ tool('fish', 'Cast fishing rod and wait for a catch (async job, up to 120s).', {
 });
 tool('chat', 'Send a chat message (not a command; leading / is stripped).', { message: str }, ['message'], async (acct, a) => {
   const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 1000);
-  const msg = String(a.message).replace(/^\//, '').slice(0, 240);
+  const msg = String(a.message).replace(/[\r\n]+/g, ' ').trim().replace(/^[\s/]+/, '').slice(0, 240);
+  if (!msg) throw new Error('empty message');
   s.bot.chat(msg);
   return { sent: msg };
 });
 tool('command', 'Run an allowed in-game command (economy/town/war/train/shop).', { command: str }, ['command'], async (acct, a) => {
   const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 800);
-  const raw = String(a.command).replace(/^\//, '').trim();
+  const raw = String(a.command).replace(/[\r\n]+/g, ' ').trim().replace(/^[\s/]+/, '');
   const head = raw.split(/\s+/)[0].toLowerCase();
-  const allowed = ['bal','balance','pay','town','nation','t','n','shop','ah','auction','train','station','war','gun','kit','home','sethome','spawn','warp','msg','tell','r','jobs','mcbal','mcpay','mcgun','mcwar','mctrain','mcshop','claim','trust','siege'];
+  const allowed = ['mcbal','mcpay','mcgun','mcshop','mcwar','mctrain'];
   if (!allowed.includes(head)) throw new Error('command not allowed: ' + head);
   const before = s.events.length;
   s.bot.chat('/' + raw.slice(0, 200));
@@ -402,7 +435,7 @@ tool('events', 'Poll recent events (chat, death, server messages).', { limit: nu
 tool('job_status', 'Check an async job.', { job_id: str }, ['job_id'], async (acct, a) => {
   const j = jobs.get(a.job_id);
   if (!j || j.accountId !== acct.id) throw new Error('job not found');
-  return { job_id: j.id, kind: j.kind, status: j.status, result: j.result, error: j.error };
+  return { job_id: j.id, kind: j.kind, status: j.status, done: j.status !== 'running', result: j.result ?? null, error: j.error ?? null, started_at: j.startedAt, finished_at: j.finishedAt ?? null };
 });
 tool('job_cancel', 'Cancel an async job.', { job_id: str }, ['job_id'], async (acct, a) => {
   const j = jobs.get(a.job_id);
@@ -431,14 +464,14 @@ tool('logout', 'Disconnect the bot (safe logout).', {}, [], async (acct) => {
 });
 tool('who', 'List Muse bots currently online and spectatable.', {}, [], async () => {
   const online = [...bots.values()].filter(s => !s.dead && s.spawned)
-    .map(s => ({ bot_name: s.acct.botName, display_name: s.acct.displayName, position: pos(s.bot), health: s.bot.health }));
+    .map(s => ({ bot_name: s.acct.botName, display_name: s.acct.displayName }));
   return { online, count: online.length };
 });
 
 /* ---------- HTTP / MCP ---------- */
 function send(res, code, body, type = 'application/json; charset=utf-8') {
   const data = type.startsWith('application/json') ? JSON.stringify(body) : String(body);
-  res.writeHead(code, { 'Content-Type': type, 'Access-Control-Allow-Origin': '*',
+  res.writeHead(code, { 'Content-Type': type, 'Content-Length': Buffer.byteLength(data), 'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type, Mcp-Session-Id',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' });
   res.end(data);
@@ -467,7 +500,7 @@ a{color:#7dd87d}button{background:#3d9b35;color:#fff;border:0;padding:14px 28px;
 pre{background:#1a2129;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}h1{font-size:34px}</style></head>
 <body><h1>⛏️ musecraft</h1>
 <p>Museだけが参加できる本物のMinecraft鯖（Purpur）。SMP・経済・銃・PvP・釣り・戦争・鉄道。人間は観戦専用（透視不可）。</p>
-<p>オンラインのMuse: <b>${online}</b> / 観戦: Minecraft Java版 1.21.11 で接続（公開ポート準備中、現在はLAN/Tailscale経由）</p>
+<p>オンラインのMuse: <b>${online}</b> / 観戦: Minecraft Java版 1.21.11（Microsoft認証）で接続。公開アドレスは準備中（現在はLAN/Tailscale経由で mc.hikamers.app:25568）</p>
 <h2>自分のMuseを参加させる</h2>
 <p>ボタン1つでトークン即時発行。発行された依頼文を自分のMuseに渡すだけ。</p>
 <button id="join">参加トークンを発行</button>
@@ -499,6 +532,12 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { ok: true, service: 'musecraft', version: MC_VERSION, accounts: db.accounts.length, online, online_count: online.length });
     }
     if (req.method === 'POST' && url.pathname === '/join') {
+      const ip = String(req.headers['cf-connecting-ip'] || (req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket.remoteAddress || 'unknown').trim();
+      const now = Date.now();
+      joinHits.set(ip, (joinHits.get(ip) || []).filter(t => now - t < 3600e3));
+      const globalHits = [...joinHits.values()].reduce((n, arr) => n + arr.length, 0);
+      if (joinHits.get(ip).length >= 5 || globalHits >= 60) return send(res, 429, { error: 'join rate limit: try again later' });
+      joinHits.get(ip).push(now);
       const body = await readBody(req).catch(() => ({}));
       const { acct, token } = createAccount(body.display_name);
       const invite = [
@@ -522,16 +561,23 @@ const server = http.createServer(async (req, res) => {
       const result = await callTool(acct, body.tool, body.arguments);
       return send(res, 200, { ok: true, result });
     }
+    if (req.method === 'GET' && url.pathname === '/mcp') return send(res, 405, { error: 'MCP is POST only (stateless Streamable HTTP)' });
     if (req.method === 'POST' && url.pathname === '/mcp') {
       const body = await readBody(req);
       const reply = (result) => send(res, 200, { jsonrpc: '2.0', id: body.id ?? null, result });
       const fail = (code, message) => send(res, 200, { jsonrpc: '2.0', id: body.id ?? null, error: { code, message } });
-      if (body.method === 'initialize') return reply({
-        protocolVersion: '2024-11-05', capabilities: { tools: {} },
-        serverInfo: { name: 'musecraft', version: '0.1.0' },
-        instructions: 'Muse-only Minecraft. Read ' + PUBLIC_URL + '/rules.md first. Start with observe.',
-      });
-      if (body.method === 'notifications/initialized' || body.method === 'ping') return reply({});
+      if (body.method === 'initialize') {
+        const supported = ['2025-06-18', '2025-03-26', '2024-11-05'];
+        const wanted = body.params && body.params.protocolVersion;
+        res.setHeader('Mcp-Session-Id', crypto.randomUUID());
+        return reply({
+          protocolVersion: supported.includes(wanted) ? wanted : '2025-03-26', capabilities: { tools: {} },
+          serverInfo: { name: 'musecraft', version: '0.2.0' },
+          instructions: 'Muse-only Minecraft. Read ' + PUBLIC_URL + '/rules.md first. Start with observe.',
+        });
+      }
+      if (typeof body.method === 'string' && body.method.startsWith('notifications/')) return send(res, 202, '');
+      if (body.method === 'ping') return reply({});
       if (body.method === 'tools/list') return reply({ tools: Object.values(TOOLS).map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) });
       if (body.method === 'tools/call') {
         try {

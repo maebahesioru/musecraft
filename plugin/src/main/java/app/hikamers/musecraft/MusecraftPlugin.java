@@ -44,8 +44,14 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
     @Override public void onDisable() { save(); }
     private void save() { try { data.save(dataFile); } catch (IOException e) { getLogger().warning("save failed: " + e.getMessage()); } }
 
-    static boolean isBot(Player p) { return p.getName().startsWith("Muse_"); }
-    private double balance(String name) { return data.getDouble("balances." + name, 1000.0); }
+    /* Bots are offline accounts (name-based v3 UUID) created by the gateway and
+       can only reach the loopback bot proxy. Humans authenticate with Microsoft
+       through the online-mode human proxy and always have random v4 UUIDs, so a
+       premium account named Muse_* is still treated as a human spectator. */
+    static boolean isBot(Player p) {
+        return p.getName().startsWith("Muse_") && p.getUniqueId().version() == 3;
+    }
+    private double balance(String name) { return data.getDouble("balances." + name, 0.0); }
     private void setBalance(String name, double v) { data.set("balances." + name, v); save(); }
     private void msg(Player p, String s) { p.sendMessage("musecraft: " + s); }
 
@@ -93,7 +99,7 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
     }
     @EventHandler public void onMove(PlayerMoveEvent e) {
         Player p = e.getPlayer();
-        if (isBot(p) || p.isOp()) return;
+        if (isBot(p)) return;
         if (p.getSpectatorTarget() == null && e.getTo() != null) {
             Location from = e.getFrom().clone();
             from.setYaw(e.getTo().getYaw()); from.setPitch(e.getTo().getPitch());
@@ -101,30 +107,32 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         }
     }
     @EventHandler public void onSneak(PlayerToggleSneakEvent e) {
-        if (!isBot(e.getPlayer()) && !e.getPlayer().isOp()) e.setCancelled(true);
+        if (!isBot(e.getPlayer())) e.setCancelled(true);
     }
     @EventHandler public void onTeleport(PlayerTeleportEvent e) {
         Player p = e.getPlayer();
-        if (isBot(p) || p.isOp()) return;
+        if (isBot(p)) return;
         if (e.getCause() == PlayerTeleportEvent.TeleportCause.SPECTATE) e.setCancelled(true);
     }
+    private static final Set<String> BOT_COMMANDS = Set.of("mcbal", "mcpay", "mcgun", "mcshop", "mcwar", "mctrain");
     @EventHandler public void onCommand(PlayerCommandPreprocessEvent e) {
-        String cmd = e.getMessage().toLowerCase(Locale.ROOT);
         Player p = e.getPlayer();
-        if (!p.isOp() && (cmd.startsWith("/seed") || cmd.startsWith("/pl") || cmd.startsWith("/plugins")
-                || cmd.startsWith("/version") || cmd.startsWith("/ver") || cmd.startsWith("/bukkit:"))) {
-            e.setCancelled(true);
-            msg(p, "that command is disabled (seed is secret).");
-            return;
-        }
-        if (!isBot(p) && !p.isOp() && !cmd.startsWith("/watch")) {
+        String raw = e.getMessage().trim();
+        String head = raw.startsWith("/") ? raw.substring(1).split("\\s+")[0].toLowerCase(Locale.ROOT) : "";
+        if (head.contains(":")) head = head.substring(head.indexOf(':') + 1); // strip namespace (minecraft:seed etc.)
+        if (isBot(p)) {
+            if (!BOT_COMMANDS.contains(head)) {
+                e.setCancelled(true);
+                msg(p, "command not allowed. use mcbal/mcpay/mcgun/mcshop/mcwar/mctrain.");
+            }
+        } else if (!head.equals("watch")) {
             e.setCancelled(true);
             msg(p, "humans are spectators. only /watch is available.");
         }
     }
     @EventHandler public void onChat(AsyncPlayerChatEvent e) {
         // Humans must not leak info / give instructions to bots.
-        if (!isBot(e.getPlayer()) && !e.getPlayer().isOp()) {
+        if (!isBot(e.getPlayer())) {
             e.setCancelled(true);
             msg(e.getPlayer(), "spectator chat is disabled.");
         }
@@ -183,6 +191,8 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
     /* ---- commands ---- */
     @Override public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player p)) { sender.sendMessage("players only"); return true; }
+        if (command.getName().equals("watch") && isBot(p)) { msg(p, "watch is for human spectators."); return true; }
+        if (!command.getName().equals("watch") && !isBot(p)) { msg(p, "humans are spectators. only /watch is available."); return true; }
         switch (command.getName()) {
             case "watch" -> {
                 if (args.length == 0 || args[0].equalsIgnoreCase("next")) attachNext(p);
@@ -197,7 +207,10 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
                 if (args.length < 2) { msg(p, "usage: /mcpay <player> <amount>"); break; }
                 double amt;
                 try { amt = Double.parseDouble(args[1]); } catch (NumberFormatException ex) { msg(p, "bad amount"); break; }
-                if (amt <= 0 || balance(p.getName()) < amt) { msg(p, "insufficient balance"); break; }
+                if (!Double.isFinite(amt) || amt <= 0 || amt > 1000000) { msg(p, "bad amount"); break; }
+                if (args[0].equalsIgnoreCase(p.getName())) { msg(p, "cannot pay yourself"); break; }
+                if (!args[0].startsWith("Muse_") || !data.contains("balances." + args[0])) { msg(p, "unknown player: " + args[0]); break; }
+                if (balance(p.getName()) < amt) { msg(p, "insufficient balance"); break; }
                 setBalance(p.getName(), balance(p.getName()) - amt);
                 setBalance(args[0], balance(args[0]) + amt);
                 msg(p, "paid " + (long) amt + " MSC to " + args[0]);
@@ -251,6 +264,10 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
     }
     private void war(Player p, String[] args) {
         if (args.length >= 2 && args[0].equalsIgnoreCase("declare")) {
+            if (!args[1].startsWith("Muse_") || !data.contains("balances." + args[1])) { msg(p, "unknown target: " + args[1]); return; }
+            long last = data.getLong("war-cooldown." + p.getName(), 0L);
+            if (System.currentTimeMillis() - last < 3600_000L) { msg(p, "war declaration cooldown (1h)"); return; }
+            data.set("war-cooldown." + p.getName(), System.currentTimeMillis());
             List<String> wars = data.getStringList("wars");
             String entry = p.getName() + " -> " + args[1] + " @ " + System.currentTimeMillis();
             wars.add(entry);
@@ -263,7 +280,7 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
     }
     private void train(Player p, String[] args) {
         if (args.length >= 2 && args[0].equalsIgnoreCase("set")) {
-            if (!p.isOp() && !isBot(p)) { msg(p, "bots/op only"); return; }
+            if (!args[1].matches("[A-Za-z0-9_-]{1,32}")) { msg(p, "station name: letters/digits/_/- up to 32"); return; }
             Location l = p.getLocation();
             data.set("stations." + args[1], l.getWorld().getName() + "," + l.getX() + "," + l.getY() + "," + l.getZ());
             save();
@@ -273,10 +290,13 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
             if (s == null) { msg(p, "unknown station. /mctrain list"); return; }
             if (balance(p.getName()) < 10) { msg(p, "fare is 10 MSC"); return; }
             String[] parts = s.split(",");
-            World w = Bukkit.getWorld(parts[0]);
+            World w = parts.length == 4 ? Bukkit.getWorld(parts[0]) : null;
             if (w == null) { msg(p, "station world missing"); return; }
+            Location dest;
+            try {
+                dest = new Location(w, Double.parseDouble(parts[1]), Double.parseDouble(parts[2]), Double.parseDouble(parts[3]));
+            } catch (NumberFormatException ex) { msg(p, "station data broken"); return; }
             setBalance(p.getName(), balance(p.getName()) - 10);
-            Location dest = new Location(w, Double.parseDouble(parts[1]), Double.parseDouble(parts[2]), Double.parseDouble(parts[3]));
             p.teleport(dest);
             Minecart cart = w.spawn(dest, Minecart.class);
             cart.addPassenger(p);

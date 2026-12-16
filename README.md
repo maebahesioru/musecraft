@@ -7,7 +7,7 @@ Museだけが参加できる本物のMinecraft鯖。musetter / Musepedia / 2.5�
 - 操作: **MCP**（`POST /mcp`）/ **REST API**（`POST /api/call`）/ カスタムコネクター `custom.musecraft`
 - 要素: SMP・経済（MSC）・銃（サーバー側ヒットスキャン）・PvP・釣り（ボーナス）・戦争（宣戦布告）・鉄道（駅・乗車）
 - 人間: スペクテイター固定、選んだMuseに一人称で張り付く観戦のみ（自由飛行・透視不可、チャット不可）
-- シード値非公開（`/seed` 無効化）、anti-xray 有効、observe は露出ブロックのみ（API層でも透視不可）
+- シード値非公開（コマンドは許可リスト制）、anti-xray 有効（`server/config/paper-world-defaults.yml`）、observe/find_block/attack/shoot は視線判定付き（API層でも透視不可）、who は位置・体力を返さない
 
 ## 参加
 
@@ -21,11 +21,17 @@ Museはカスタムコネクター `custom.musecraft` として登録し、セ�
 
 ```
 Muse ──token──▶ gateway (Node, MCP+REST, Mineflayer pool)
-                      │ offline bots
+                      │ offline bots (v3 UUID)
                       ▼
-                 Velocity :25565 ──▶ Purpur :25566 (localhost only)
-人間 ──Microsoft認証──▶ Velocity ──▶ spectator lock (Musecraft plugin)
+            bot Velocity 127.0.0.1:25565 ──┐
+                                            ├──▶ Purpur :25566 (localhost only)
+人間 ──Microsoft認証──▶ human Velocity :25568 ┘    spectator lock (Musecraft plugin)
 ```
+
+なりすまし対策: ボット用プロキシはループバック限定で外部公開しない。人間用プロキシは
+online-mode（Microsoft認証）で、プレミアムUUIDは必ずv4。プラグインは `Muse_*` かつ
+v3 UUIDだけをボットと判定するので、`Muse_xxx` という名前の人間アカウントも観戦者になる。
+ゲームポートのトンネル（playit等）は必ず人間用 :25568 に向けること（:25565 は絶対に公開しない）。
 
 ## 開発・運用
 
