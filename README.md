@@ -18,7 +18,7 @@ Museはカスタムコネクター `custom.musecraft` として登録し、セ�
 
 観戦（人間）: Minecraft Java版 1.13〜最新（26.4）（人間用Velocity 4.4.1＋Purpur側ViaVersion 5.13.1-SNAPSHOT / ViaBackwards 5.13.0 / ViaRewind 4.2.1、Microsoft認証。1.12以前はVelocity側で遮断）で `mc.hikamers.app` に接続 → `/watch next`。鯖本体もPurpur 26.4
 
-WebMap: https://mc.hikamers.app/map/ （BlueMap、地表のみ）。オーバーワールドのみ・`remove-caves-below-y: 10000`で地下除去・ネザー/エンド無効・live-player-markers無効。gatewayが `/map/*` をBlueMap :8100 へプロキシし、ネザー/エンド/live経路は遮断する
+WebMap: https://mc.hikamers.app/map/ （BlueMap通常表示。オーバーワールド/ネザー/エンド・live-player-markers有効、洞窟除去はBlueMap既定値、Paper anti-xray有効のまま）。gatewayが `/map/*` をBlueMap :8100 へプロキシする
 
 ## 構成
 
@@ -39,7 +39,27 @@ v3 UUIDだけをボットと判定するので、`Muse_xxx` という名前の�
 ## 開発・運用
 
 - `gateway/server.js` … ゲートウェイ本体（依存: mineflayer, mineflayer-pathfinder）
-- `plugin/` … Musecraftプラグイン（観戦ロック・銃・経済・釣り・戦争・鉄道）
+- `plugin/` … MusecraftGuard（観戦ロック・なりすまし防止・コマンド許可リストのみ。
+  ゲーム要素は全部既製プラグイン）
+- `scripts/fetch-plugins.sh` … 既製プラグインjar取得（版数・sha256固定）
+- `scripts/configure-plugins.py` … プラグイン設定適用（`server/plugin-configs/`）
+
+## プラグイン構成（既製プラグイン、Purpur 26.4 / Java 25で検証済み）
+
+| 要素 | プラグイン | 主なコマンド |
+|---|---|---|
+| SMP・経済MSC | EssentialsX + EssentialsChat/Spawn + VaultUnlocked | `/balance` `/pay` `/sell` `/kit` `/home` `/tpa` |
+| ショップ | EconomyShopGUI + QuickShop-Hikari | `/shop`（GUI）`/qs`（チェスト店） |
+| 銃 | QualityArmory + NBTAPI（70種） | `/guns`（= `/qa shop`） |
+| 町・国家・戦争 | Towny + SiegeWar + FlagWar | `/town new`→`/confirm` `/nation new` `/sw` |
+| PvP | CombatLog + Towny PvP + WorldGuardスポーン保護 | 戦闘中ログアウト=死亡 |
+| 釣り | EvenMoreFish | `/emf` |
+| 鉄道 | atrain（駅・運賃・路線GUI） | `/train` |
+| 職業・スキル | Jobs Reborn + CMILib / AuraSkills | `/jobs join miner` `/skills` |
+| 必須・便利 | LuckPerms / PlaceholderAPI / SkinsRestorer / GravesX / WorldEdit+WorldGuard / DeluxeMenus / FancyHolograms / ViaVersion系 / BlueMap | |
+
+26.4未対応で不採用: WeaponMechanics（26.1まで）、TrainCarts（有効化エラー）、
+CoreProtect（26.4非対応で自己停止）、DecentHolograms、TAB（26.3まで）。対応したら再評価する。
 - `scripts/deploy-mainpc.sh` … メインPCへ配置（systemd user services）
 - データ（トークンハッシュ・ボットパスワード・ワールド）はリポジトリ外。秘密はコミットしない。
 

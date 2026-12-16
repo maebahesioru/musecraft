@@ -1,0 +1,9 @@
+regions:
+  spawn:
+    min: {x: 8, y: 0, z: -40}
+    max: {x: 56, y: 255, z: 8}
+    priority: 10
+    flags: {mob-spawning: deny, pvp: deny, build: deny, interact: allow, use: allow, chest-access: allow}
+    owners: {}
+    members: {}
+    type: cuboid

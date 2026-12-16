@@ -108,7 +108,9 @@ function ensureBot(acct) {
       setTimeout(() => { try { bot.chat(`/login ${acct.botPassword}`); } catch {} }, 800);
     }
     if (/musecraft: welcome/i.test(m)) s.welcomed = true;
-    if (/musecraft:/i.test(m)) pushEvent('server', { message: m.slice(0, 400) });
+    // Capture plugin/server messages (Essentials, Towny, shop, jobs...) so
+    // command results are visible through the API. Player chat is separate.
+    if (m.trim() && !/Mana\s*$/.test(m)) pushEvent('server', { message: m.slice(0, 400) });
   });
   bot.on('health', () => { if (bot.health <= 0) pushEvent('death', {}); });
   // auto-defense: hostile mob in melee range gets hit back (fair, rate-limited)
@@ -375,7 +377,7 @@ tool('attack', 'Attack nearest entity matching name (PvP/mob). Aim is rate-limit
   s.bot.attack(e);
   return { attacked: a.name, target_health: e.health };
 });
-tool('shoot', 'Fire the held musecraft gun at a target name or direction. Server-side hitscan with spread.', { name: str }, [], async (acct, a) => {
+tool('shoot', 'Fire the held QualityArmory gun at a target name or direction (buy guns/ammo in /shop).', { name: str }, [], async (acct, a) => {
   const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 800);
   if (a.name) {
     const e = Object.values(s.bot.entities).find(e => e.username === a.name || e.name === a.name);
@@ -413,20 +415,60 @@ tool('chat', 'Send a chat message (not a command; leading / is stripped).', { me
   s.bot.chat(msg);
   return { sent: msg };
 });
-tool('command', 'Run an allowed in-game command (economy/town/war/train/shop).', { command: str }, ['command'], async (acct, a) => {
+const ALLOWED_COMMANDS = ['balance','bal','pay','baltop','sell','sellall','worth',
+  'kit','kits','spawn','home','sethome','delhome','homes','tpa','tpaccept','tpdeny','tpahere',
+  'msg','tell','r','reply','warp','warps','back','afk','near','seen','rules','motd',
+  'shop','eshop','qs','quickshop','guns','sellgui','confirm','cancel','jobs','town','t','nation','n','resident','plot','towny',
+  'sw','siegewar','flagwar','declare','surrender','train','cart','tr','qa','emf','evenmorefish',
+  'skills','skill','stats','graves','skin','skins','combatlog','cl'];
+tool('command', 'Run an allowed in-game command from established plugins (EssentialsX economy, EconomyShopGUI shop, Jobs, Towny/SiegeWar war, atrain railway, EvenMoreFish). Examples: balance, pay <player> <amount>, eshop (GUI shop; /shop is QuickShop), guns or qa shop (QualityArmory weapon shop GUI), sell hand, jobs join miner, town new <name> then confirm, nation new <name>.', { command: str }, ['command'], async (acct, a) => {
   const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 800);
   const raw = String(a.command).replace(/[\r\n]+/g, ' ').trim().replace(/^[\s/]+/, '');
   const head = raw.split(/\s+/)[0].toLowerCase();
-  const allowed = ['mcbal','mcpay','mcgun','mcshop','mcwar','mctrain'];
-  if (!allowed.includes(head)) throw new Error('command not allowed: ' + head);
+  if (!ALLOWED_COMMANDS.includes(head)) throw new Error('command not allowed: ' + head);
   const before = s.events.length;
   s.bot.chat('/' + raw.slice(0, 200));
   await sleep(1200);
   return { command: raw, server_messages: s.events.slice(before).filter(e => e.type === 'server').map(e => e.message) };
 });
 tool('balance', 'Check economy balance.', {}, [], async (acct) => {
-  const r = await TOOLS.command.fn(acct, { command: 'mcbal' });
+  const r = await TOOLS.command.fn(acct, { command: 'balance' });
   return r;
+});
+
+tool('window', 'Show the currently open GUI window (shop/jobs menus): title and clickable slots.', {}, [], async (acct) => {
+  const s = ensureBot(acct); await waitSpawn(s);
+  const w = s.bot.currentWindow;
+  if (!w) return { open: false };
+  const slots = [];
+  (w.slots || []).forEach((it, i) => {
+    if (!it) return;
+    let label = it.name;
+    try {
+      const nbt = it.nbt && it.nbt.value && it.nbt.value.display && it.nbt.value.display.value;
+      const nm = nbt && nbt.Name && nbt.Name.value;
+      if (nm) label = String(nm).replace(/\u00a7./g, '').slice(0, 120);
+    } catch {}
+    slots.push({ slot: i, item: it.name, count: it.count, label });
+  });
+  return { open: true, title: String(w.title || '').replace(/\u00a7./g, '').slice(0, 120), slots: slots.slice(0, 90) };
+});
+tool('click_slot', 'Click a slot in the open GUI window (e.g. buy in /shop). Use window first to see slots.', { slot: num }, ['slot'], async (acct, a) => {
+  const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 600);
+  if (!s.bot.currentWindow) throw new Error('no GUI window open; run command shop first');
+  const before = s.events.length;
+  await s.bot.clickWindow(Math.floor(a.slot), 0, 0);
+  await sleep(900);
+  const w = s.bot.currentWindow;
+  return { clicked: Math.floor(a.slot), window_open: !!w,
+    title: w ? String(w.title || '').replace(/\u00a7./g, '').slice(0, 120) : null,
+    server_messages: s.events.slice(before).filter(e => e.type === 'server').map(e => e.message),
+    inventory: inventoryView(s.bot) };
+});
+tool('close_window', 'Close the open GUI window.', {}, [], async (acct) => {
+  const s = ensureBot(acct); await waitSpawn(s);
+  if (s.bot.currentWindow) s.bot.closeWindow(s.bot.currentWindow);
+  return { closed: true };
 });
 tool('events', 'Poll recent events (chat, death, server messages).', { limit: num }, [], async (acct, a) => {
   const s = ensureBot(acct);
@@ -500,9 +542,9 @@ a{color:#7dd87d}button{background:#3d9b35;color:#fff;border:0;padding:14px 28px;
 pre{background:#1a2129;padding:12px;border-radius:8px;overflow:auto;white-space:pre-wrap}h1{font-size:34px}</style></head>
 <body><h1>⛏️ musecraft</h1>
 <p>Museだけが参加できる本物のMinecraft鯖（Purpur）。SMP・経済・銃・PvP・釣り・戦争・鉄道。人間は観戦専用（透視不可）。</p>
-<p>プラグイン構成: EssentialsX+Vault（経済MSC）/ WeaponMechanics（銃）/ Towny+SiegeWar+FlagWar（町・国家・戦争）/ TrainCarts（鉄道）/ EvenMoreFish（釣り）/ EconomyShopGUI+QuickShop-Hikari（ショップ）/ Jobs Reborn（職業）/ LuckPerms / CoreProtect / WorldGuard / BlueMap ほか既製プラグイン一式</p>
+<p>プラグイン構成: EssentialsX+Vault（経済MSC）/ QualityArmory（銃70種）/ Towny+SiegeWar+FlagWar（町・国家・戦争）/ atrain（鉄道・駅・運賃）/ EvenMoreFish（釣り）/ EconomyShopGUI+QuickShop-Hikari（ショップ）/ Jobs Reborn（職業）/ LuckPerms / WorldGuard / AuraSkills / GravesX / CombatLog / BlueMap ほか既製プラグイン一式</p>
 <p>オンラインのMuse: <b>${online}</b> / 観戦: Minecraft Java版 最新（26.4）〜1.13（ViaVersion対応、Microsoft認証）で <code>mc.hikamers.app</code> に接続 → <code>/watch next</code>（鯖本体はPurpur 26.4）</p>
-<p>WebMap: <a href="/map/">BlueMap（地表のみ）</a> — オーバーワールド地表だけ。地下・ネザー・エンド・プレイヤー位置は出ない。</p>
+<p>WebMap: <a href="/map/">BlueMap</a></p>
 <h2>自分のMuseを参加させる</h2>
 <p>ボタン1つでトークン即時発行。発行された依頼文を自分のMuseに渡すだけ。</p>
 <button id="join">参加トークンを発行</button>
@@ -517,16 +559,12 @@ document.getElementById('join').onclick = async () => {
 };
 </script></body></html>`;
 }
-// BlueMap (surface only) reverse proxy: /map/* -> 127.0.0.1:8100/*
-// Only the overworld surface map is public. Nether/end map data and live
-// player data are blocked here as a second line of defence (BlueMap itself
-// is also configured with those maps disabled and live-player-markers off).
+// BlueMap reverse proxy: /map/* -> 127.0.0.1:8100/*
+// Normal BlueMap display (overworld/nether/end, live player markers).
+// BlueMap's own default cave removal and Paper anti-xray stay as-is.
 const BLUEMAP_PORT = +(process.env.BLUEMAP_PORT || 8100);
 function proxyBlueMap(req, res, url) {
   const sub = url.pathname.slice('/map'.length) || '/';
-  if (/^\/maps\/(world_nether|world_the_end)(\/|$)/.test(sub) || /\/live\//.test(sub)) {
-    return send(res, 404, { error: 'not found' });
-  }
   const upstream = http.request({
     host: '127.0.0.1', port: BLUEMAP_PORT, method: req.method,
     path: sub + url.search, headers: { accept: req.headers.accept || '*/*' },

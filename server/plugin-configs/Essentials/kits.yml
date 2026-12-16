@@ -1,0 +1,12 @@
+kits:
+  starter:
+    delay: -1
+    items:
+      - ironsword 1
+      - shield 1
+      - bread 16
+      - fishingrod 1
+      - ironpickaxe 1
+      - torch 16
+      - oakfence 8
+      - red_banner 1

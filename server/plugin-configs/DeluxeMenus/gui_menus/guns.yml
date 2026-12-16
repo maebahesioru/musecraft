@@ -1,0 +1,194 @@
+menu_title: '&4&lWeapon Shop (MSC)'
+open_command: guns
+size: 36
+items:
+  glock:
+    material: IRON_HORSE_ARMOR
+    slot: 10
+    display_name: '&6Glock'
+    lore:
+      - '&7Pistol'
+      - '&aPrice: 600 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 600
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 600'
+      - '[console] qa give glock %player_name%'
+      - '[message] &aBought Glock for 600 MSC'
+  deagle:
+    material: GOLDEN_HORSE_ARMOR
+    slot: 12
+    display_name: '&6Desert Eagle'
+    lore:
+      - '&7Pistol'
+      - '&aPrice: 900 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 900
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 900'
+      - '[console] qa give deagle %player_name%'
+      - '[message] &aBought Desert Eagle for 900 MSC'
+  ak47:
+    material: NETHERITE_HOE
+    slot: 14
+    display_name: '&6AK-47'
+    lore:
+      - '&7Assault rifle'
+      - '&aPrice: 2500 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 2500
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 2500'
+      - '[console] qa give ak47 %player_name%'
+      - '[message] &aBought AK-47 for 2500 MSC'
+  m4a1s:
+    material: NETHERITE_SWORD
+    slot: 16
+    display_name: '&6M4A1-S'
+    lore:
+      - '&7Assault rifle'
+      - '&aPrice: 2800 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 2800
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 2800'
+      - '[console] qa give m4a1s %player_name%'
+      - '[message] &aBought M4A1-S for 2800 MSC'
+  aa12:
+    material: DIAMOND_HOE
+    slot: 20
+    display_name: '&6AA-12'
+    lore:
+      - '&7Shotgun'
+      - '&aPrice: 2200 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 2200
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 2200'
+      - '[console] qa give aa12 %player_name%'
+      - '[message] &aBought AA-12 for 2200 MSC'
+  kar98k:
+    material: CROSSBOW
+    slot: 22
+    display_name: '&6Kar98k'
+    lore:
+      - '&7Marksman rifle'
+      - '&aPrice: 2000 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 2000
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 2000'
+      - '[console] qa give kar98k %player_name%'
+      - '[message] &aBought Kar98k for 2000 MSC'
+  awp:
+    material: BOW
+    slot: 24
+    display_name: '&6AWP'
+    lore:
+      - '&7Sniper rifle'
+      - '&aPrice: 4000 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 4000
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 4000'
+      - '[console] qa give awp %player_name%'
+      - '[message] &aBought AWP for 4000 MSC'
+  ammo762:
+    material: ARROW
+    slot: 28
+    display_name: '&67.62 Ammo x30'
+    lore:
+      - '&7For AK-47 / Kar98k'
+      - '&aPrice: 150 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 150
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 150'
+      - '[console] qa give 762 %player_name% 30'
+      - '[message] &aBought 7.62 Ammo x30 for 150 MSC'
+  ammo9mm:
+    material: SPECTRAL_ARROW
+    slot: 30
+    display_name: '&69mm Ammo x30'
+    lore:
+      - '&7For Glock / M4A1-S'
+      - '&aPrice: 100 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 100
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 100'
+      - '[console] qa give 9mm %player_name% 30'
+      - '[message] &aBought 9mm Ammo x30 for 100 MSC'
+  shell:
+    material: FIREWORK_STAR
+    slot: 32
+    display_name: '&6Shells x16'
+    lore:
+      - '&7For AA-12'
+      - '&aPrice: 120 MSC'
+      - '&eClick to buy'
+    left_click_requirement:
+      requirements:
+        money:
+          type: has money
+          amount: 120
+      deny_commands:
+        - '[message] &cNot enough MSC. Earn with /jobs and /sell.'
+    left_click_commands:
+      - '[console] eco take %player_name% 120'
+      - '[console] qa give shell %player_name% 16'
+      - '[message] &aBought Shells x16 for 120 MSC'
