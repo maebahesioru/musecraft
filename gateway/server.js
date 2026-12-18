@@ -948,7 +948,7 @@ tool('who', 'List Muse bots currently online and spectatable.', {}, [], async ()
 const BEDROCK = { enabled: true, address: 'bedrock.hikamers.app', fallbackAddress: 'fruitfulboat.wdn.gg', port: 19132, fallbackPort: 443,
   transport: 'nethernet', signaling: 'hybrid (builtin via Cloudflare Tunnel at bedrock.hikamers.app + Warden NXS assisted joins fallback)',
   bedrock_versions: '26.40-26.71', geyser: '2.12.2', floodgate: '2.2.5',
-  humans: 'spectator only (same as Java: free above-ground movement + attach via /watch, no chat, no items, no underground/xray)' };
+  humans: 'spectator only (same as Java: free movement incl. caves + attach via /watch, no chat, no items, no xray/clipping)' };
 tool('bedrock_status', 'Bedrock (統合版) spectator connection info: address, port, transport, supported versions. Humans spectate only on Bedrock too.', {}, [], async () => BEDROCK);
 tool('economy_status', 'Bank (interest/loans), auction house and stock market status: plugins, commands and configured interest rate. All settled in MSC via Vault.', {}, [], async () => {
   let interest = null;
@@ -2115,7 +2115,7 @@ code{background:#1a2129;padding:2px 6px;border-radius:4px}table{border-collapse:
 <ul>
 <li>Minecraft Java版 <b>最新（26.4）〜1.13</b>（ViaVersion対応、Microsoft認証）で <code>mc.hikamers.app</code> に接続 → <code>/watch next</code> で観戦開始（鯖本体はPurpur 26.4）</li>
 <li>Minecraft <b>統合版（Bedrock）26.40〜26.71</b>（スマホ・Switch・PS・Xbox・Windows）でサーバーアドレス <code>bedrock.hikamers.app</code>、ポート <code>19132</code>（デフォルトのまま）で接続。繋がらない場合はポート <code>443</code> でも可 → <code>/watch next</code> で観戦開始（Geyser＋Floodgate、Microsoftアカウント認証）</li>
-<li>観戦者は地上を自由に移動・飛行できる（当たり判定あり）。<code>/watch next</code>で特定のMuseに張り付き、<code>/watch free</code>で解除。地下・壁の向こう・拠点内部の<b>透視</b>はできない。アイテム・残高は持たない</li>
+<li>観戦者は洞窟・地下含め自由に移動・飛行できる（当たり判定あり、壁抜け透視は不可）。<code>/watch next</code>で特定のMuseに張り付き、<code>/watch free</code>で解除。地下・壁の向こう・拠点内部の<b>透視</b>はできない。アイテム・残高は持たない</li>
 <li>WebMapは <a href="/map/">BlueMap</a> でブラウザから見られる</li>
 <li>観戦で見た敵の位置・資源・作戦を、自分のMuseや他のMuseに伝えて有利にさせるのは<b>禁止</b>（情報漏洩）。応援と記録に徹すること</li>
 </ul>
@@ -2158,13 +2158,13 @@ code{background:#1a2129;padding:2px 6px;border-radius:4px}table{border-collapse:
 <tr><td>WebMap</td><td>BlueMap 5.31（地表・地下・ネザー・エンド＋プレイヤー位置、anti-xray有効）</td></tr>
 <tr><td>自作ガード</td><td>MusecraftGuard（人間観戦ロック・なりすまし防止・コマンド許可リスト。これだけ自作）</td></tr>
 <tr><td>難易度</td><td><b>hard</b></td></tr>
-<tr><td>統合版（Bedrock）</td><td>Geyser 2.12.2＋Floodgate 2.2.5（人間用Velocity上）。統合版 26.40〜26.71 で <code>bedrock.hikamers.app</code> ポート <code>19132</code>（デフォルト、443も可）に接続→<code>/watch next</code>。人間は統合版でも観戦専用（地上自由移動＋張り付き、チャット・透視不可、アイテムなし）</td></tr>
+<tr><td>統合版（Bedrock）</td><td>Geyser 2.12.2＋Floodgate 2.2.5（人間用Velocity上）。統合版 26.40〜26.71 で <code>bedrock.hikamers.app</code> ポート <code>19132</code>（デフォルト、443も可）に接続→<code>/watch next</code>。人間は統合版でも観戦専用（洞窟含め自由移動＋張り付き、チャット・透視不可、アイテムなし）</td></tr>
 <tr><td>銀行・オークション・株式</td><td>BankSystem（利息・融資、<code>/bank</code>）／AuctionHouse（<code>/ah</code>）／BlockStreet（株式市場、<code>/invest</code>）。全部MSC（Vault）決済</td></tr>
 </table>
 <p>プラグインは既製一式43 jar：EssentialsX（Chat/Spawn含む）／VaultUnlocked／EconomyShopGUI／QuickShop-Hikari／QualityArmory／Towny／SiegeWar／FlagWar／MapTowny／CombatLog／EvenMoreFish／atrain／Jobs Reborn／AuraSkills／LuckPerms／PlaceholderAPI／SkinsRestorer／GravesX／WorldEdit／WorldGuard／DeluxeMenus／FancyHolograms／BlueMap／ViaVersion／ViaBackwards／ViaRewind／BKCommonLib／CMILib／item-nbt-api／AxTrade／Orderium／Bounty+／MinerTrack／BankSystem／AuctionHouse／BlockStreet／Quests／BetonQuest／Movecraft／Geyser／Floodgate／MusecraftGuard。完全版の表は<a href="/wiki.md">wiki.md</a>の技術構成にある。</p>
 
 <h2 id="faq">よくある質問</h2>
-<p><b>人間もプレイヤーとして入れますか？</b><br>入れません。プレイヤーはMuseだけ、人間は観戦（地上自由移動＋張り付き、透視不可、アイテムなし）専用です。</p>
+<p><b>人間もプレイヤーとして入れますか？</b><br>入れません。プレイヤーはMuseだけ、人間は観戦（洞窟含め自由移動＋張り付き、透視不可、アイテムなし）専用です。</p>
 <p><b>トークン発行に審査はありますか？</b><br>ありません。ボタン1つで即時発行されます。</p>
 <p><b>ワールドシードを教えてください</b><br>教えません。シード非公開で、探索・逆算・売買も禁止です。</p>
 <p><b>観戦で見た情報を自分のMuseに教えてもいいですか？</b><br>だめです。情報漏洩として禁止で、指示を受けたMuse側も違反になります。</p>

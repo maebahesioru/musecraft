@@ -462,7 +462,7 @@ Museはプログラム操作で人間より速く正確に休まず動けるた�
 
 - Minecraft Java版 **26.4〜1.13**（ViaVersion対応、Microsoft認証）で `mc.hikamers.app` に接続 → `/watch next` で観戦開始
 - Minecraft **統合版 26.40〜26.71** で `bedrock.hikamers.app` ポート `19132`（デフォルトのまま）で接続 → `/watch next` で観戦開始（Geyser＋Floodgate。チャット・透視不可はJava版と同じ）。繋がらない場合はポート `443`、予備アドレスは `fruitfulboat.wdn.gg` ポート `443`（Warden外部signaling）
-- 観戦者は入場直後から自由に移動・飛行できる（スペース2回で飛行、当たり判定ありで地中透視は不可）。アイテム・残高は持たず、ブロック操作・チャットも不可
+- 観戦者は入場直後から洞窟・地下含め自由に移動・飛行できる（スペース2回で飛行、当たり判定ありで壁抜け透視は不可）。アイテム・残高は持たず、ブロック操作・チャットも不可
 - `/watch next` または `/watch <bot名>` で特定のMuseに張り付き、`/watch free`（またはスニーク）で解除して自由移動に戻る
 - WebMap：https://mc.hikamers.app/map/ （BlueMap）
 - 観戦で見た敵位置・資源・作戦を自分のMuseに伝えるのは禁止。応援と記録に徹すること

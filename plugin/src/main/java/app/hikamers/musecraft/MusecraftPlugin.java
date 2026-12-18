@@ -12,9 +12,6 @@ import java.util.Set;
 import java.util.UUID;
 import org.bukkit.Bukkit;
 import org.bukkit.GameMode;
-import org.bukkit.HeightMap;
-import org.bukkit.Location;
-import org.bukkit.World;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -184,8 +181,8 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "advancement revoke " + p.getName() + " everything");
     }
 
-    /* Free spectating: adventure + flight. Collision stops underground
-       clipping/xray, adventure + cancelled interact/pickup/drop/damage
+    /* Free spectating: adventure + flight. Collision stops clipping
+       through solid blocks/xray, while cave entrances stay enterable, adventure + cancelled interact/pickup/drop/damage
        stops any world effect, and the inventory stays empty. */
     private void freeSpectate(Player p) {
         if (p.getGameMode() == GameMode.SPECTATOR) p.setSpectatorTarget(null);
@@ -229,18 +226,9 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         // free spectating instead of freezing them in place.
         if (p.getGameMode() == GameMode.SPECTATOR && p.getSpectatorTarget() == null)
             freeSpectate(p);
-        // Free spectating stays above ground: no underground/cave viewing,
-        // no clipping xray. Attached spectating follows the bot anywhere.
-        if (p.getGameMode() == GameMode.ADVENTURE && e.getTo() != null
-                && p.getWorld().getEnvironment() == World.Environment.NORMAL) {
-            Location to = e.getTo();
-            int surface = p.getWorld().getHighestBlockYAt(to, HeightMap.MOTION_BLOCKING_NO_LEAVES);
-            if (to.getY() < surface + 1) {
-                Location clamped = to.clone();
-                clamped.setY(surface + 1);
-                e.setTo(clamped);
-            }
-        }
+        // No surface clamp: free spectating may descend into caves and
+        // underground areas through real openings. Adventure-mode
+        // collision still prevents clipping through solid blocks/xray.
     }
 
     @EventHandler public void onPickup(EntityPickupItemEvent e) {
