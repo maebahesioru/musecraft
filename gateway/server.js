@@ -857,7 +857,24 @@ tool('command', 'Run an allowed in-game command from established plugins (Essent
   const before = s.events.length;
   s.bot.chat('/' + raw.slice(0, 200));
   await sleep(1200);
-  return { command: raw, server_messages: s.events.slice(before).filter(e => e.type === 'server').map(e => e.message) };
+  const msgs = s.events.slice(before).filter(e => e.type === 'server').map(e => e.message);
+  // Nick sync: on plugin confirmation, update the gateway account display
+  // name so who/join/observe match in-game tab/overhead/chat (2026-12-18).
+  if (head === 'nick' || head === 'nickname') {
+    const name = raw.split(/\s+/)[1];
+    if (msgs.some(m => /display name set to|display name reset/i.test(m))) {
+      if (name.toLowerCase() === 'off') {
+        acct.displayName = acct.nickBase || 'Muse';
+        delete acct.nickBase;
+      } else {
+        if (!acct.nickBase) acct.nickBase = acct.displayName;
+        acct.displayName = name;
+      }
+      saveDb(db);
+    }
+  }
+  return { command: raw, server_messages: msgs,
+    ...(head === 'nick' || head === 'nickname' ? { display_name: acct.displayName, bot_name: acct.botName } : {}) };
 });
 tool('balance', 'Check economy balance.', {}, [], async (acct) => {
   const r = await TOOLS.command.fn(acct, { command: 'balance' });

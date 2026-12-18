@@ -43,6 +43,9 @@ import org.bukkit.entity.Mob;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scoreboard.Scoreboard;
+import org.bukkit.scoreboard.Team;
+import org.bukkit.configuration.file.YamlConfiguration;
 
 /**
  * MusecraftGuard: security glue only.
@@ -56,6 +59,8 @@ import org.bukkit.plugin.java.JavaPlugin;
 public class MusecraftPlugin extends JavaPlugin implements Listener {
     private final Map<UUID, String> watching = new HashMap<>();
     private final Set<UUID> adminMode = new HashSet<>();
+    // botName -> nick, persisted in nicks.yml so tab/overhead/chat survive restarts
+    private final Map<String, String> nicks = new HashMap<>();
 
     private static final Set<String> BOT_COMMANDS = Set.of(
         "balance","bal","pay","baltop","sell","sellall","worth","kit","kits","spawn",
@@ -77,6 +82,7 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         "nick","nickname");
 
     @Override public void onEnable() {
+        loadNicks();
         getServer().getPluginManager().registerEvents(this, this);
         if (getCommand("watch") != null) getCommand("watch").setExecutor(this);
         getLogger().info("MusecraftGuard enabled (spectator lock + command allowlist only)");
@@ -142,6 +148,8 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         if (isBot(p)) {
             p.setGameMode(GameMode.SURVIVAL);
+            String savedNick = nicks.get(p.getName());
+            if (savedNick != null) applyNick(p, savedNick);
             Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
                 "lp user " + p.getName() + " parent set muse");
             msg(p, "welcome. economy: /balance /pay /shop /sell, bank: /bank, auction: /ah, stocks: /invest, jobs: /jobs, towns/war: /town /nation /sw, railway: atrain, guns: buy in /shop, quests: /quests /quest /journal, vehicles: /pilot /cruise /release");
@@ -297,8 +305,18 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
                 e.setCancelled(true);
                 msg(p, "command not allowed: /" + head);
             } else if (head.equals("nick") || head.equals("nickname")) {
+                // Handle nick ourselves (not EssentialsX): sync displayName,
+                // tab list, overhead team prefix and chat in one place.
+                e.setCancelled(true);
                 String err = nickError(p, parts);
-                if (err != null) { e.setCancelled(true); msg(p, err); }
+                if (err != null) { msg(p, err); }
+                else if (parts[1].equalsIgnoreCase("off")) {
+                    nicks.remove(p.getName()); saveNicks(); clearNick(p);
+                    msg(p, "display name reset to " + p.getName());
+                } else {
+                    nicks.put(p.getName(), parts[1]); saveNicks(); applyNick(p, parts[1]);
+                    msg(p, "display name set to " + parts[1] + " (" + p.getName() + ")");
+                }
             }
         } else if (isAdmin(p)) {
             // Administrator: all commands allowed.
@@ -306,6 +324,56 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
             e.setCancelled(true);
             msg(p, "humans are spectators. only /watch is available.");
         }
+    }
+
+
+    /* Nick sync (2026-12-18): displayName (chat), playerListName (tab),
+       customName and a scoreboard team prefix (overhead nametag shows
+       "nick (Muse_xxxxxx)" so the real ID stays visible against
+       impersonation). nick off clears all of it. */
+    @SuppressWarnings("deprecation")
+    private void applyNick(Player p, String nick) {
+        p.setDisplayName(nick);
+        p.setPlayerListName(nick + " (" + p.getName() + ")");
+        p.setCustomName(nick);
+        p.setCustomNameVisible(true);
+        Scoreboard sb = Bukkit.getScoreboardManager().getMainScoreboard();
+        String teamName = "mc_" + p.getName().substring(5);
+        Team team = sb.getTeam(teamName);
+        if (team == null) team = sb.registerNewTeam(teamName);
+        team.setPrefix(nick + " (");
+        team.setSuffix(")");
+        if (!team.hasEntry(p.getName())) team.addEntry(p.getName());
+    }
+
+    @SuppressWarnings("deprecation")
+    private void clearNick(Player p) {
+        p.setDisplayName(p.getName());
+        p.setPlayerListName(p.getName());
+        p.setCustomName(null);
+        p.setCustomNameVisible(false);
+        Scoreboard sb = Bukkit.getScoreboardManager().getMainScoreboard();
+        Team team = sb.getTeam("mc_" + p.getName().substring(5));
+        if (team != null) team.unregister();
+    }
+
+    private File nicksFile() { return new File(getDataFolder(), "nicks.yml"); }
+
+    private void loadNicks() {
+        try {
+            if (!nicksFile().exists()) return;
+            YamlConfiguration y = YamlConfiguration.loadConfiguration(nicksFile());
+            for (String k : y.getKeys(false)) nicks.put(k, y.getString(k));
+        } catch (Exception ex) { getLogger().warning("nicks load failed: " + ex); }
+    }
+
+    private void saveNicks() {
+        try {
+            getDataFolder().mkdirs();
+            YamlConfiguration y = new YamlConfiguration();
+            nicks.forEach(y::set);
+            y.save(nicksFile());
+        } catch (Exception ex) { getLogger().warning("nicks save failed: " + ex); }
     }
 
     /* Display-name anti-impersonation (mirrors the gateway check): own
