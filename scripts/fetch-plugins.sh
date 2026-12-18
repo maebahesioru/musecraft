@@ -45,3 +45,13 @@ curl -sL --fail -o worldedit-bukkit-7.4.7-beta-01.jar "https://cdn.modrinth.com/
 echo "2c93b35abf43251dc82f07cdf22fc1c9496498228359a31267b797970ad0883e  worldedit-bukkit-7.4.7-beta-01.jar" | sha256sum -c -
 curl -sL --fail -o worldguard-bukkit-7.0.17.jar "https://cdn.modrinth.com/data/DKY9btbd/versions/pI4UHLJL/worldguard-bukkit-7.0.17.jar"
 echo "3f14562509bf01e7680571b6f56932239157ff938f257c3226df3b4088ae54f2  worldguard-bukkit-7.0.17.jar" | sha256sum -c -
+curl -sL --fail -o AxTrade-1.29.0.jar "https://cdn.modrinth.com/data/nZSk44a8/versions/g9HsmGdk/AxTrade-1.29.0.jar"
+echo "471be1c8caa55153a7abebe305a46127de5364b36eb434596594d89c2c5e4f58  AxTrade-1.29.0.jar" | sha256sum -c -
+curl -sL --fail -o Orderium-2.8.1.jar "https://cdn.modrinth.com/data/EH2l9h8i/versions/V13e4x93/Orderium-2.8.1.jar"
+echo "52d6b17a5c3ac239968d259b8825b9521c73aff0de581b78d79282de6ff29323  Orderium-2.8.1.jar" | sha256sum -c -
+curl -sL --fail -o Bounty.jar "https://cdn.modrinth.com/data/WUdv1Uuo/versions/ieet8vut/Bounty.jar"
+echo "7fb21e1b9c4e681e45c17a728fab1595a554247bd8540e9d272b159bd89c1bc7  Bounty.jar" | sha256sum -c -
+curl -sL --fail -o MinerTrack-2.1.2.0.jar "https://cdn.modrinth.com/data/O3VQnhG2/versions/Iv7993pf/MinerTrack-2.1.2.0%2Bbukkit.jar"
+echo "8704de922044f5b2a5171fccc92a2dae32ddb27a4167c3570af8a83342519a21  MinerTrack-2.1.2.0.jar" | sha256sum -c -
+curl -sL --fail -o maptowny-3.0.0-ALPHA-5.jar "https://github.com/TownyAdvanced/MapTowny/releases/download/v3.0.0-alpha-5/maptowny-3.0.0-ALPHA-5.jar"
+echo "f53bdd8e2dc8f0f62d71c913ce0df5477ebd248a81c91e9220c4b200f5f1dfd4  maptowny-3.0.0-ALPHA-5.jar" | sha256sum -c -

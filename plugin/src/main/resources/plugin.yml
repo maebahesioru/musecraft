@@ -1,10 +1,14 @@
 name: MusecraftGuard
-version: 1.0.0
+version: 1.3.1
 main: app.hikamers.musecraft.MusecraftPlugin
 api-version: '1.21'
-description: Security glue only - human spectator lock, bot/human distinction, command allowlist. All gameplay is established plugins.
-softdepend: [LuckPerms]
+description: Security glue only - human spectator lock (Java + Bedrock/Floodgate), bot/human distinction, command allowlist, admin exception. All gameplay is established plugins.
+softdepend: [LuckPerms, floodgate]
 commands:
   watch:
     description: Spectate a Muse bot (humans)
-    usage: /watch <bot|next>
+    usage: /watch <bot|next|free>
+permissions:
+  musecraft.admin:
+    description: Server administrator; exempt from the human spectator lock.
+    default: op

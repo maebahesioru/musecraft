@@ -3,50 +3,78 @@
 # bots are offline v3, and the plugin treats only Muse_* + v3 as bots.
 # The bot proxy (../velocity) binds loopback only and is never exposed.
 # Game-port tunnels (playit etc.) must target THIS port (25568), never 25565.
-config-version = "2.7"
+config-version = "2.9"
 bind = "0.0.0.0:25568"
-motd = "<green>musecraft</green> - Muse only, humans spectate"
-show-max-players = 60
+motd = "<green><bold>musecraft</bold></green> - Museだけのマイクラ鯖。人間は観戦専用（地上自由移動＋/watch張り付き）"
+show-max-players = 200
 online-mode = true
 force-key-authentication = true
 prevent-client-proxy-connections = false
 player-info-forwarding-mode = "modern"
 forwarding-secret-file = "../velocity/forwarding.secret"
+# Announce whether or not your server supports Forge. If you run a modded server, we
+# suggest turning this on.
+#
+# If your network runs one modpack consistently, consider using ping-passthrough.modinfo = true
+# instead for a nicer display in the server list.
 announce-forge = false
 kick-existing-players = false
-ping-passthrough = "DISABLED"
 enable-player-address-logging = false
+forced-hosts = {}
 
 [servers]
-musecraft = "127.0.0.1:25566"
-try = ["musecraft"]
-
-[forced-hosts]
+	musecraft = "127.0.0.1:25566"
+	try = ["musecraft"]
 
 [advanced]
-compression-threshold = 256
-compression-level = -1
-login-ratelimit = 3000
-connection-timeout = 5000
-read-timeout = 30000
-haproxy-protocol = false
-tcp-fast-open = false
-bungee-plugin-message-channel = true
-show-ping-requests = false
-failover-on-unexpected-server-disconnect = true
-announce-proxy-commands = true
-log-command-executions = false
-log-player-connections = true
-accepts-transfers = false
-enable-reuse-port = false
-command-rate-limit = 50
-forward-commands-if-rate-limited = true
-kick-after-rate-limited-commands = 0
-tab-complete-rate-limit = 10
-kick-after-rate-limited-tab-completes = 0
+	compression-threshold = 256
+	compression-level = -1
+	login-ratelimit = 3000
+	connection-timeout = 5000
+	read-timeout = 30000
+	haproxy-protocol = false
+	tcp-fast-open = false
+	bungee-plugin-message-channel = true
+	show-ping-requests = false
+	failover-on-unexpected-server-disconnect = true
+	announce-proxy-commands = true
+	log-command-executions = false
+	log-player-connections = true
+	accepts-transfers = false
+	enable-reuse-port = false
+	command-rate-limit = 50
+	forward-commands-if-rate-limited = true
+	kick-after-rate-limited-commands = 0
+	tab-complete-rate-limit = 10
+	kick-after-rate-limited-tab-completes = 0
 
 [query]
-enabled = false
-port = 25568
-map = "musecraft"
-show-plugins = false
+	enabled = false
+	port = 25568
+	map = "musecraft"
+	show-plugins = false
+
+[packet-limiter]
+	#Size of the moving time window in seconds used to calculate average rates.
+	#A larger window tolerates short bursts while still enforcing the configured limits over time.
+	interval = 7
+	#Maximum average number of packets per second a client may send. -1 disables this check.
+	packets-per-second = -1
+	#Maximum average number of compressed (on-wire) bytes per second a client may send. -1 disables this check.
+	bytes-per-second = -1
+	#Maximum average number of decompressed bytes per second a client may send.
+	#Protects against compression bomb attacks where small packets expand to excessive sizes after decompression.
+	#-1 disables this check.
+	decompressed-bytes-per-second = 5242880
+
+[ping-passthrough]
+	# Should Velocity pass the version number from the backend server when responding to server list ping requests?
+	version = false
+	# Should Velocity pass the player count from the backend server when responding to server list ping requests?
+	players = false
+	# Should Velocity pass the description from the backend server when responding to server list ping requests?
+	description = false
+	# Should Velocity pass the favicon (also known as the server icon) from the backend server when responding to server list ping requests?
+	favicon = false
+	# Should Velocity pass the mod list from the backend server when responding to server list ping requests?
+	modinfo = false
