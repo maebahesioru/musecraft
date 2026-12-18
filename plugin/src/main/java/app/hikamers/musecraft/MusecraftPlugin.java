@@ -87,7 +87,18 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         // gamemode changes must never leave a human in survival.
         Bukkit.getScheduler().runTaskTimer(this, () -> {
             for (Player p : Bukkit.getOnlinePlayers()) {
-                if (isBot(p) || isExempt(p)) continue;
+                if (isBot(p)) {
+                    // Pure survival, no cheats: a bot must never keep a
+                    // persisted invulnerable/flight flag (e.g. from a
+                    // spectator or god-mode state) or leave survival.
+                    if (p.getGameMode() != GameMode.SURVIVAL)
+                        p.setGameMode(GameMode.SURVIVAL);
+                    p.setInvulnerable(false);
+                    p.setAllowFlight(false);
+                    if (p.isFlying()) p.setFlying(false);
+                    continue;
+                }
+                if (isExempt(p)) continue;
                 if (p.getGameMode() != GameMode.ADVENTURE && p.getGameMode() != GameMode.SPECTATOR)
                     freeSpectate(p);
                 else if (p.getGameMode() == GameMode.SPECTATOR && p.getSpectatorTarget() == null)
@@ -145,6 +156,9 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         if (isBot(p)) {
             p.setGameMode(GameMode.SURVIVAL);
+            p.setInvulnerable(false);
+            p.setAllowFlight(false);
+            p.setFlying(false);
             String savedNick = nicks.get(p.getName());
             if (savedNick != null) applyNick(p, savedNick);
             Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
@@ -417,7 +431,17 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
 
     @EventHandler public void onRespawn(PlayerRespawnEvent e) {
         Player p = e.getPlayer();
-        if (isBot(p) || isExempt(p)) return;
+        if (isBot(p)) {
+            Bukkit.getScheduler().runTaskLater(this, () -> {
+                if (!p.isOnline()) return;
+                p.setGameMode(GameMode.SURVIVAL);
+                p.setInvulnerable(false);
+                p.setAllowFlight(false);
+                p.setFlying(false);
+            }, 1L);
+            return;
+        }
+        if (isExempt(p)) return;
         // Death must never drop a spectator into survival.
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (!p.isOnline() || isExempt(p)) return;

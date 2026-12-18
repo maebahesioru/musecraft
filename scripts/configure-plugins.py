@@ -127,4 +127,13 @@ for rel, pat, repl in [
 ]:
     sub(PLUGINS / rel, pat, repl)
 
+# 10. Pure survival: spawn protection must never make bots invincible.
+# (User report 2026-12-18: production spawn region had mob-damage: deny,
+# so zombies surrounding the bot at spawn dealt no damage. The committed
+# regions.yml already omits it; strip it here too so drift cannot return.
+# mob-spawning/pvp/build protection stays.)
+wg_regions = PLUGINS / "WorldGuard" / "worlds" / "world" / "regions.yml"
+sub(wg_regions, r"mob-damage: deny, ", "")
+sub(wg_regions, r", mob-damage: deny", "")
+
 print("done")
