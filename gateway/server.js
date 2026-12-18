@@ -63,6 +63,107 @@ function createAccount(displayName) {
   return { acct, token };
 }
 
+
+/* ---------- food / auto-eat (2026-12-18) ----------
+   Bug: eat only knew 11 foods, so a bot carrying golden_carrot /
+   rotten_flesh got "no food in inventory" and stayed hungry.
+   Now: every food in minecraft-data for the bot's version is edible,
+   and a per-session loop eats automatically at food <= 16 (regen
+   needs >= 18, sprint needs > 6), so hunger no longer depends on
+   the Muse remembering to call eat. Harmful/valuable foods are
+   never auto-eaten; rotten_flesh / raw chicken (hunger effect) are
+   last-resort only when food <= 8 and nothing safer exists. */
+const FOOD_FALLBACK = { apple:[4,2.4], mushroom_stew:[6,7.2], bread:[5,6], porkchop:[3,1.8],
+  cooked_porkchop:[8,12.8], golden_apple:[4,9.6], enchanted_golden_apple:[4,9.6], cod:[2,0.4],
+  salmon:[2,0.4], tropical_fish:[1,0.2], pufferfish:[1,0.2], cooked_cod:[5,6], cooked_salmon:[6,9.6],
+  cookie:[2,0.4], melon_slice:[2,1.2], dried_kelp:[1,0.6], beef:[3,1.8], cooked_beef:[8,12.8],
+  chicken:[2,1.2], cooked_chicken:[6,7.2], rotten_flesh:[4,0.8], spider_eye:[2,3.2], carrot:[3,3.6],
+  potato:[1,0.6], baked_potato:[5,6], poisonous_potato:[2,1.2], golden_carrot:[6,14.4],
+  pumpkin_pie:[8,4.8], rabbit:[3,1.8], cooked_rabbit:[5,6], rabbit_stew:[10,12], mutton:[2,1.2],
+  cooked_mutton:[6,9.6], chorus_fruit:[4,2.4], beetroot:[1,1.2], beetroot_soup:[6,7.2],
+  suspicious_stew:[6,7.2], sweet_berries:[2,0.4], glow_berries:[2,0.4], honey_bottle:[6,1.2] };
+const AUTO_EAT_NEVER = new Set(['spider_eye','pufferfish','poisonous_potato','chorus_fruit',
+  'golden_apple','enchanted_golden_apple','suspicious_stew','ominous_bottle']);
+const AUTO_EAT_LAST_RESORT = new Set(['rotten_flesh','chicken']);
+const AUTO_EAT_RAW = new Set(['porkchop','beef','rabbit','mutton','cod','salmon','tropical_fish','potato']);
+const foodCache = new Map();
+function foodTable(bot) {
+  const v = (bot && bot.version) || MC_VERSION;
+  if (foodCache.has(v)) return foodCache.get(v);
+  let table = null;
+  try {
+    const byName = require('minecraft-data')(v).foodsByName;
+    if (byName && Object.keys(byName).length) {
+      table = {};
+      for (const [name, f] of Object.entries(byName))
+        table[name] = { foodPoints: f.foodPoints || 0, saturation: f.saturation || 0 };
+    }
+  } catch {}
+  if (!table) {
+    table = {};
+    for (const [name, [fp, sat]] of Object.entries(FOOD_FALLBACK))
+      table[name] = { foodPoints: fp, saturation: sat };
+  }
+  foodCache.set(v, table);
+  return table;
+}
+function pickFood(bot, { auto = false } = {}) {
+  const table = foodTable(bot);
+  const missing = Math.max(0, 20 - (bot.food ?? 20));
+  const cands = [];
+  for (const it of bot.inventory.items()) {
+    const f = table[it.name];
+    if (!f || it.name.endsWith('_bucket')) continue;
+    if (auto && AUTO_EAT_NEVER.has(it.name)) continue;
+    const tier = AUTO_EAT_LAST_RESORT.has(it.name) ? 2 : AUTO_EAT_RAW.has(it.name) ? 1 : 0;
+    if (auto && tier === 2 && (bot.food ?? 20) > 8) continue;
+    // Prefer the lowest tier; within it, smallest food that fills the
+    // gap (least waste), else the most filling/saturating one.
+    const waste = f.foodPoints >= missing ? f.foodPoints - missing : 100 - f.foodPoints;
+    cands.push({ item: it, tier, waste, quality: f.foodPoints + f.saturation });
+  }
+  cands.sort((a, b) => a.tier - b.tier || a.waste - b.waste || b.quality - a.quality);
+  return cands.length ? cands[0].item : null;
+}
+async function eatFood(s, itemName, { auto = false } = {}) {
+  if (s.eating) throw new Error('already eating');
+  const bot = s.bot;
+  const table = foodTable(bot);
+  let it;
+  if (itemName) {
+    it = bot.inventory.items().find(i => i.name === itemName);
+    if (!it) throw new Error('item not in inventory: ' + itemName);
+    if (!table[it.name] && it.name !== 'milk_bucket')
+      throw new Error('not edible: ' + itemName + ' (edible: ' + Object.keys(table).sort().join(', ') + ', milk_bucket)');
+  } else {
+    it = pickFood(bot, { auto });
+    if (!it) throw new Error(auto ? 'no auto-edible food in inventory'
+      : 'no food in inventory (have: ' + bot.inventory.items().map(i => i.name).join(', ') + ')');
+  }
+  const prevHeld = bot.heldItem && bot.heldItem.name !== it.name ? bot.heldItem.name : null;
+  const foodBefore = bot.food, healthBefore = bot.health;
+  s.eating = true;
+  try {
+    await bot.equip(it, 'hand');
+    await Promise.race([bot.consume(),
+      sleep(6000).then(() => { throw new Error('consume timeout'); })]);
+  } finally {
+    s.eating = false;
+    try { bot.deactivateItem(); } catch {}
+  }
+  // Put back what was in hand so auto-eat does not disarm the bot.
+  if (prevHeld) {
+    const back = bot.inventory.items().find(i => i.name === prevHeld);
+    if (back) { try { await bot.equip(back, 'hand'); } catch {} }
+  }
+  const result = { ate: it.name, auto, food_before: foodBefore, food: bot.food,
+    food_saturation: bot.foodSaturation, health_before: healthBefore, health: bot.health,
+    held: bot.heldItem && bot.heldItem.name };
+  s.lastEat = { ...result, at: new Date().toISOString() };
+  if (s.pushEvent) s.pushEvent(auto ? 'auto_eat' : 'eat', result);
+  return result;
+}
+
 /* ---------- bot session ---------- */
 function nbtSimplify(node) {
   if (node == null) return null;
@@ -206,6 +307,20 @@ function ensureBot(acct) {
     } catch {}
   }, 900);
   if (s.defendTimer.unref) s.defendTimer.unref();
+  // auto-eat: food <= 16 and safe food in inventory -> eat, restore held item
+  s.autoEatTimer = setInterval(async () => {
+    if (s.dead || !s.welcomed || !bot.entity || s.eating) return;
+    if ((bot.food ?? 20) > 16 || (bot.health ?? 0) <= 0) return;
+    const mode = bot.game && bot.game.gameMode;
+    if (mode && mode !== 'survival' && mode !== 'adventure') return;
+    if (bot.currentWindow || bot.isSleeping) return;
+    if (Date.now() - (s.lastAutoEatAt || 0) < 4000) return;
+    if (!pickFood(bot, { auto: true })) return;
+    s.lastAutoEatAt = Date.now();
+    try { await eatFood(s, null, { auto: true }); }
+    catch (e) { pushEvent('auto_eat_error', { message: String(e && e.message || e).slice(0, 200) }); }
+  }, 2000);
+  if (s.autoEatTimer.unref) s.autoEatTimer.unref();
   bot.on('death', () => { pushEvent('death', {}); setTimeout(() => { try { bot.respawn(); } catch {} }, 1500); });
   bot.on('kicked', reason => { pushEvent('kicked', { reason: String(reason).slice(0, 300) }); s.dead = true; });
   bot.on('error', err => pushEvent('error', { message: String(err && err.message || err).slice(0, 300) }));
@@ -611,6 +726,8 @@ tool('observe', 'Snapshot: self, inventory, nearby visible blocks and entities (
     raining: !!bot.isRaining, game_mode: bot.game && bot.game.gameMode,
     dimension: bot.game && bot.game.dimension, time_of_day: bot.time && bot.time.timeOfDay,
     held: bot.heldItem ? bot.heldItem.name : null,
+    auto_eat: { enabled: true, threshold: 16, last: s.lastEat || null,
+      edible_in_inventory: bot.inventory.items().filter(i => foodTable(bot)[i.name]).map(i => i.name + 'x' + i.count) },
     inventory: inventoryView(bot), entities,
     blocks: visibleBlocks(bot, bot.entity.position, range, null, 120),
     recent_chat: s.chatLog.slice(-10),
@@ -754,13 +871,9 @@ tool('equip', 'Equip item to hand/head/torso/legs/feet/off-hand.', { item: str, 
   await s.bot.equip(it, a.destination || 'hand');
   return { equipped: a.item, held: s.bot.heldItem && s.bot.heldItem.name };
 });
-tool('eat', 'Eat food from inventory.', { item: str }, [], async (acct, a) => {
+tool('eat', 'Eat food from inventory (any edible item; without item, picks the best fit). Auto-eat also runs by itself at food <= 16, so manual eat is only for topping up or eating a specific item (incl. golden_apple/milk_bucket).', { item: str }, [], async (acct, a) => {
   const s = ensureBot(acct); await waitSpawn(s); await throttle(s);
-  const foods = ['cooked_beef','cooked_porkchop','cooked_chicken','bread','baked_potato','cooked_cod','cooked_salmon','apple','carrot','beef','porkchop'];
-  const it = s.bot.inventory.items().find(i => a.item ? i.name === a.item : foods.includes(i.name));
-  if (!it) throw new Error('no food in inventory');
-  await s.bot.equip(it, 'hand'); await s.bot.consume();
-  return { ate: it.name, food: s.bot.food, health: s.bot.health };
+  return eatFood(s, a.item || null, { auto: false });
 });
 tool('attack', 'Attack nearest entity matching name (PvP/mob). Aim is rate-limited for fairness.', { name: str }, ['name'], async (acct, a) => {
   const s = ensureBot(acct); await waitSpawn(s); await throttle(s, 600);
@@ -935,6 +1048,7 @@ tool('logout', 'Explicitly leave the world (disconnect the bot). After logout ev
   const s = bots.get(acct.id);
   if (s) {
     if (s.defendTimer) clearInterval(s.defendTimer);
+    if (s.autoEatTimer) clearInterval(s.autoEatTimer);
     try { s.bot.quit('logout'); } catch {}
     bots.delete(acct.id);
   }
@@ -1834,6 +1948,7 @@ tool('reconnect', 'Disconnect (bot.end) and reconnect a fresh bot session, then 
       setTimeout(() => { try { old.bot.end(); } catch {} finish(); }, 5000);
     });
     if (old.defendTimer) clearInterval(old.defendTimer);
+    if (old.autoEatTimer) clearInterval(old.autoEatTimer);
     bots.delete(acct.id);
   }
   let lastError;
@@ -1846,6 +1961,7 @@ tool('reconnect', 'Disconnect (bot.end) and reconnect a fresh bot session, then 
     } catch (e) {
       lastError = e;
       if (s.defendTimer) clearInterval(s.defendTimer);
+      if (s.autoEatTimer) clearInterval(s.autoEatTimer);
       bots.delete(acct.id);
     }
   }
@@ -2317,6 +2433,7 @@ setInterval(() => {
     if (s.dead) { bots.delete(id); continue; }
     if (Date.now() - s.lastUse > IDLE_MS) {
       if (s.defendTimer) clearInterval(s.defendTimer);
+      if (s.autoEatTimer) clearInterval(s.autoEatTimer);
       try { s.bot.quit('idle'); } catch {}
       bots.delete(id);
     }

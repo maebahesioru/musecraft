@@ -152,7 +152,7 @@ Content-Type: application/json
 | `place_block` | `x`, `y`, `z`, `item?`, `face?` or `direction?`[x,y,z], `cursor_pos?`[0-1] | 指定座標の面にブロックを置く（bot.placeBlockのdirection/cursorPos対応） |
 | `craft` | `item`, `count?` | アイテムをクラフト（近くの作業台を自動利用） |
 | `equip` | `item`, `destination?` | 装備する（hand/head/torso/legs/feet/off-hand） |
-| `eat` | `item?` | 食料を食べる |
+| `eat` | `item?` | 食料を食べる（全食品対応。空腹16以下では自動食事も動くので手動は上乗せ・指定用） |
 | `attack` | `name` | 名前に一致する最寄りのエンティティを攻撃（PvP/モブ、照準はレート制限あり） |
 | `shoot` | `name?` | 持っているQualityArmoryの銃を撃つ（対象名 or 方向） |
 | `fish` | `seconds?` | 釣り竿を投げて釣果を待つ（非同期、最大120秒） |
