@@ -87,6 +87,8 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
                 if (isBot(p) || isExempt(p)) continue;
                 if (p.getGameMode() != GameMode.ADVENTURE && p.getGameMode() != GameMode.SPECTATOR)
                     freeSpectate(p);
+                else if (p.getGameMode() == GameMode.SPECTATOR && p.getSpectatorTarget() == null)
+                    freeSpectate(p);
                 p.setInvulnerable(true);
                 p.setAllowFlight(true);
                 p.setHealth(Math.min(p.getHealth() <= 0 ? 20 : p.getHealth(), 20));
@@ -149,8 +151,7 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
             // admin mode; inventory/balance are never cleared.
             adminMode.remove(p.getUniqueId());
             freeSpectate(p);
-            msg(p, "administrator, spectator mode. /watch next: attach, /watch free: detach, /watch admin: admin mode on/off.");
-            Bukkit.getScheduler().runTaskLater(this, () -> { if (p.isOnline() && !isExempt(p)) attachNext(p); }, 40L);
+            msg(p, "administrator, free spectating (fly with double-tap space). /watch next: attach, /watch free: detach, /watch admin: admin mode on/off.");
         } else {
             // Essentials gives the newbie starter kit + starting balance to
             // every first join, humans included. Spectators must hold
@@ -161,7 +162,8 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
                 + ". move freely (double-tap space to fly). /watch next: attach to a Muse, /watch free: detach.");
             for (long d : new long[]{20L, 60L})
                 Bukkit.getScheduler().runTaskLater(this, () -> { if (p.isOnline()) clearHuman(p); }, d);
-            Bukkit.getScheduler().runTaskLater(this, () -> { if (p.isOnline()) attachNext(p); }, 40L);
+            // No auto-attach: humans start in free spectating (adventure +
+            // flight). Attaching is explicit only, via /watch next|<bot>.
         }
     }
 
@@ -181,6 +183,7 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         if (p.getGameMode() == GameMode.SPECTATOR) p.setSpectatorTarget(null);
         p.setGameMode(GameMode.ADVENTURE);
         p.setAllowFlight(true);
+        p.setFlySpeed(0.1f);
         p.setFlying(true);
         p.setInvulnerable(true);
         watching.remove(p.getUniqueId());
@@ -253,7 +256,16 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
     }
 
     @EventHandler public void onSneak(PlayerToggleSneakEvent e) {
-        // Sneak detaches from a watched bot; onMove then frees the human.
+        // Sneak explicitly detaches from a watched bot back to free
+        // spectating. Do not rely on vanilla detach + onMove: an attached
+        // spectator may not generate move events, leaving them locked to
+        // the bot's viewpoint and unable to fly.
+        Player p = e.getPlayer();
+        if (!e.isSneaking() || isBot(p) || isExempt(p)) return;
+        if (p.getGameMode() == GameMode.SPECTATOR && p.getSpectatorTarget() != null) {
+            freeSpectate(p);
+            msg(p, "free spectating. /watch next to attach to a Muse.");
+        }
     }
 
     @EventHandler public void onTeleport(PlayerTeleportEvent e) {
@@ -354,7 +366,6 @@ public class MusecraftPlugin extends JavaPlugin implements Listener {
         Bukkit.getScheduler().runTaskLater(this, () -> {
             if (!p.isOnline() || isExempt(p)) return;
             freeSpectate(p);
-            attachNext(p);
         }, 1L);
     }
 
